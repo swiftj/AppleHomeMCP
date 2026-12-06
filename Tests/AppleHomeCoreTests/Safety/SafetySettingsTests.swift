@@ -50,7 +50,7 @@ final class SafetySettingsTests: XCTestCase {
         XCTAssertEqual(limits.writesPerMinute, 0)
         XCTAssertEqual(limits.devicesPerBatch, 0)
 
-        let range = ClimateSafeRange(minTargetCelsius: 28, maxTargetCelsius: 12)
+        let range = ClimateLimits(minTargetCelsius: 28, maxTargetCelsius: 12)
         XCTAssertEqual(range.minTargetCelsius, 12)
         XCTAssertEqual(range.maxTargetCelsius, 28)
     }
@@ -104,7 +104,7 @@ final class SafetySettingsTests: XCTestCase {
             secureDeviceIDs: ["B-2", "A-1"],
             confirmOnMac: true,
             limits: SafetyLimits(writesPerMinute: 10, devicesPerBatch: 5),
-            climate: ClimateSafeRange(minTargetCelsius: 16, maxTargetCelsius: 24.5)
+            climate: ClimateLimits(minTargetCelsius: 16, maxTargetCelsius: 24.5)
         )
         let data = try JSONEncoder().encode(settings)
         XCTAssertEqual(try JSONDecoder().decode(SafetySettings.self, from: data), settings)

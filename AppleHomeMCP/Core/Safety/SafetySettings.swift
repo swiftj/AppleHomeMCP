@@ -79,7 +79,7 @@ struct SafetyLimits: Codable, Equatable {
 }
 
 /// The range a target temperature must stay within, in degrees Celsius, both ends included.
-struct ClimateSafeRange: Codable, Equatable {
+struct ClimateLimits: Codable, Equatable {
     /// Low enough for a frost-protection setback, high enough to keep pipes from freezing.
     static let defaultMinTargetCelsius = 10.0
     /// Well below the 38 °C a HomeKit thermostat accepts.
@@ -89,8 +89,8 @@ struct ClimateSafeRange: Codable, Equatable {
     var maxTargetCelsius: Double
 
     /// The two values are stored in order, whichever way round they are given.
-    init(minTargetCelsius: Double = ClimateSafeRange.defaultMinTargetCelsius,
-         maxTargetCelsius: Double = ClimateSafeRange.defaultMaxTargetCelsius) {
+    init(minTargetCelsius: Double = ClimateLimits.defaultMinTargetCelsius,
+         maxTargetCelsius: Double = ClimateLimits.defaultMaxTargetCelsius) {
         self.minTargetCelsius = min(minTargetCelsius, maxTargetCelsius)
         self.maxTargetCelsius = max(minTargetCelsius, maxTargetCelsius)
     }
@@ -106,8 +106,8 @@ struct ClimateSafeRange: Codable, Equatable {
     /// Missing keys take their defaults. A minimum above the maximum makes the file invalid.
     init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
-        let low = try container.decodeIfPresent(Double.self, forKey: .minTargetCelsius) ?? ClimateSafeRange.defaultMinTargetCelsius
-        let high = try container.decodeIfPresent(Double.self, forKey: .maxTargetCelsius) ?? ClimateSafeRange.defaultMaxTargetCelsius
+        let low = try container.decodeIfPresent(Double.self, forKey: .minTargetCelsius) ?? ClimateLimits.defaultMinTargetCelsius
+        let high = try container.decodeIfPresent(Double.self, forKey: .maxTargetCelsius) ?? ClimateLimits.defaultMaxTargetCelsius
         guard low <= high else {
             throw DecodingError.dataCorruptedError(forKey: .minTargetCelsius, in: container, debugDescription: "minTargetCelsius must not be above maxTargetCelsius")
         }
@@ -125,13 +125,13 @@ struct SafetySettings: Codable, Equatable {
     /// Show a dialog on the Mac for each Secure action, refusing on timeout.
     var confirmOnMac: Bool
     var limits: SafetyLimits
-    var climate: ClimateSafeRange
+    var climate: ClimateLimits
 
     init(mode: SafetyMode = .full,
          secureDeviceIDs: Set<String> = [],
          confirmOnMac: Bool = false,
          limits: SafetyLimits = SafetyLimits(),
-         climate: ClimateSafeRange = ClimateSafeRange()) {
+         climate: ClimateLimits = ClimateLimits()) {
         self.mode = mode
         self.secureDeviceIDs = secureDeviceIDs
         self.confirmOnMac = confirmOnMac
@@ -165,7 +165,7 @@ struct SafetySettings: Codable, Equatable {
         secureDeviceIDs = Set(try container.decodeIfPresent([String].self, forKey: .secureDeviceIDs) ?? [])
         confirmOnMac = try container.decodeIfPresent(Bool.self, forKey: .confirmOnMac) ?? false
         limits = try container.decodeIfPresent(SafetyLimits.self, forKey: .limits) ?? SafetyLimits()
-        climate = try container.decodeIfPresent(ClimateSafeRange.self, forKey: .climate) ?? ClimateSafeRange()
+        climate = try container.decodeIfPresent(ClimateLimits.self, forKey: .climate) ?? ClimateLimits()
     }
 
     func encode(to encoder: Encoder) throws {
@@ -192,5 +192,12 @@ struct SafetySettings: Codable, Equatable {
                 "maxTargetCelsius": climate.maxTargetCelsius
             ]
         ]
+    }
+}
+
+extension ClimateLimits {
+    /// The same limits in the form the climate planner takes (`ClimateControl.plan`).
+    var safeRange: ClimateSafeRange {
+        ClimateSafeRange(minimumCelsius: minTargetCelsius, maximumCelsius: maxTargetCelsius)
     }
 }

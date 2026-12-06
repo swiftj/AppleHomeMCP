@@ -19,7 +19,7 @@ Native macOS HomeKit integration for AI assistants via the Model Context Protoco
 | Folder | Contents |
 | --- | --- |
 | `App/` | `AppDelegate`, `SceneDelegate`, `LaunchResponsibility` |
-| `Core/` | HomeKit-free logic, unit-tested with `swift test` |
+| `Core/` | HomeKit-free logic, unit-tested with `swift test`: `MCP`, `Addressing`, `Catalogue`, `Characteristics`, and (not yet wired to tools) `Safety`, `Scenes`, `Batch`, `Climate`, `Recorder` |
 | `MCP/` | `MCPServer` (stdio loop) and `Tools/` (tool definitions) |
 | `HomeKit/` | `HomeKitManager`, `HomeKitAdapters`, `CameraManager`, `DeviceSummary` |
 | `Events/` | `MotionSensorManager`, `ContactSensorManager`, `MCPPostManager` |
@@ -35,6 +35,8 @@ Tools are `MCPTool` values registered in `MCPServer.makeRegistry()` and defined 
 Device tools resolve their target with `DeviceSelector` and `DeviceResolver` (`Core/Addressing`) through the adapters in `HomeKit/HomeKitAdapters.swift`. Service and characteristic names, enum labels and write risk tiers come from `HAPCatalogue` (`Core/Catalogue`).
 
 Generic characteristic access (`get_accessory`, `read_characteristic`, `write_characteristic`) lives in `CharacteristicAccess` (`Core/Characteristics`): describe, locate, validate, read with cached fallback, write with read-back. It refuses Secure-tier writes; keep it that way until the safety gate (roadmap item 9) routes them. Later control tools should write through it rather than calling HomeKit directly.
+
+`Core/Safety` (settings, policy, rate limiter, change log), `Core/Scenes`, `Core/Batch`, `Core/Climate` and `Core/Recorder` (SQLite event store) hold tested logic for roadmap items 9, 1, 7, 4 and 10. None of it is registered as a tool or backed by a HomeKit adapter yet; each refuses Secure-tier targets on its own, with no flag to override.
 
 ## MCPPost
 
