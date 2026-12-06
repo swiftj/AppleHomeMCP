@@ -11,9 +11,6 @@ struct BatchTarget {
         ResolvedDevice(home: home, accessory: accessory, service: service)
     }
 
-    /// True when any write to this service needs the Secure tier.
-    var isSecure: Bool { BatchSafety.isSecure(service) }
-
     /// Who this is, for plans and results.
     var summary: [String: Any] {
         var dict: [String: Any] = [
@@ -29,23 +26,9 @@ struct BatchTarget {
     }
 }
 
-/// The one place the batch core decides what is Secure.
-enum BatchSafety {
-    /// A service is Secure when the catalogue lists it as such (locks, garage doors,
-    /// doors, security systems) or when any characteristic on it is Secure to write.
-    static func isSecure(_ service: ServiceModel) -> Bool {
-        if HAPCatalogue.secureServiceUUIDs.contains(HAPUUID.normalize(service.typeUUID)) { return true }
-        return service.characteristics.contains {
-            HAPCatalogue.writeTier(serviceUUID: service.typeUUID, characteristicUUID: $0.typeUUID) >= .secure
-        }
-    }
-}
-
 /// A device left out of a batch on purpose, with the reason.
 struct BatchSkipped {
     enum Reason: String {
-        /// Locks, garage doors, doors and security systems are never written by a batch.
-        case secure
         /// The device matched a type filter but has no way to carry the action out.
         case unsupportedAction = "unsupported_action"
     }
@@ -54,18 +37,11 @@ struct BatchSkipped {
     let reason: Reason
     let message: String
 
-    static func secure(_ target: BatchTarget) -> BatchSkipped {
-        let kind = HAPCatalogue.serviceName(for: target.service.typeUUID)
-        return BatchSkipped(target: target, reason: .secure,
-                            message: "\(kind) is a Secure service (locks, garage doors, doors and alarms). Batches never write to these")
-    }
-
     var dictionary: [String: Any] {
         var dict = target.summary
         dict["status"] = BatchDeviceResult.Status.skipped.rawValue
         dict["reason"] = reason.rawValue
         dict["message"] = message
-        if reason == .secure { dict["riskTier"] = RiskTier.secure.rawValue }
         return dict
     }
 }
@@ -86,8 +62,7 @@ struct BatchResolver {
 
     // MARK: - Filters
 
-    /// Every user-facing service the filter matches, Secure ones included: reading
-    /// their state is fine. `BatchPlanner` is what keeps them out of writes.
+    /// Every user-facing service the filter matches.
     func targets(matching filter: BatchFilter) throws -> [BatchTarget] {
         var searched = homes
         if let home = filter.home {

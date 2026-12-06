@@ -281,45 +281,22 @@ final class CharacteristicAccessTests: XCTestCase {
         XCTAssertEqual(result["confirmed"] as? Bool, false)
     }
 
-    // MARK: Secure writes are refused
+    // MARK: No device type is refused
 
-    private func assertSecure(_ characteristicType: String, serviceType: String, value: Any,
-                              file: StaticString = #filePath, line: UInt = #line) async {
-        let target = FakeCharacteristic(characteristicType, value: 1, metadata: .init(format: "uint8"))
-        let accessory = FakeAccessory("Secure", services: [FakeService("S", type: serviceType, characteristics: [target])])
-        let name = HAPCatalogue.characteristicName(for: characteristicType)
-        // By name and by raw UUID: the generic tool must not be a way round the gate.
-        for query in [name, characteristicType] {
-            let error = await refusal { try await CharacteristicAccess.write(query, value: value, on: self.device(accessory)) }
-            guard case .secure? = error else { return XCTFail("\(query): \(String(describing: error))", file: file, line: line) }
-            XCTAssertEqual(error?.fields["riskTier"] as? String, "secure", file: file, line: line)
-        }
-        XCTAssertTrue(target.writes.isEmpty, file: file, line: line)
-    }
-
-    func testLockTargetStateIsRefused() async {
-        await assertSecure(T.lockTarget, serviceType: T.lock, value: 0)
-    }
-
-    func testGarageDoorTargetStateIsRefused() async {
-        await assertSecure(T.doorTarget, serviceType: T.garage, value: "open")
-    }
-
-    func testSecuritySystemTargetStateIsRefused() async {
-        await assertSecure(T.securityTarget, serviceType: T.security, value: 3)
-    }
-
-    func testDoorPositionIsRefusedButBlindPositionIsAllowed() async throws {
-        await assertSecure(T.targetPosition, serviceType: T.door, value: 100)
-
-        let position = FakeCharacteristic(T.targetPosition, value: 0, metadata: .init(format: "uint8", minimum: 0, maximum: 100, step: 1))
-        let blind = device(FakeAccessory("Blind", services: [FakeService("Blind", type: T.covering, characteristics: [position])]))
-        let result = try await CharacteristicAccess.write("TargetPosition", value: 50, on: blind)
-        XCTAssertEqual(position.writes[0] as? Int, 50)
+    func testLockTargetStateIsWrittenLikeAnyOtherCharacteristic() async throws {
+        let target = FakeCharacteristic(T.lockTarget, value: 1, metadata: .init(format: "uint8", minimum: 0, maximum: 1, step: 1))
+        let lock = device(FakeAccessory("Front Door", services: [FakeService("Lock", type: T.lock, characteristics: [target])]))
+        let result = try await CharacteristicAccess.write("LockTargetState", value: "unsecured", on: lock)
+        XCTAssertEqual(target.writes.last as? Int, 0)
+        XCTAssertEqual(result["previous"] as? Int, 1)
         XCTAssertEqual(result["confirmed"] as? Bool, true)
     }
 
-    func testAnyWritableCharacteristicOnALockServiceIsRefused() async {
-        await assertSecure(FakeType.powerState, serviceType: T.lock, value: true)
+    func testValidationStillAppliesToLocks() async {
+        let target = FakeCharacteristic(T.lockTarget, value: 1, metadata: .init(format: "uint8", minimum: 0, maximum: 1, step: 1))
+        let lock = device(FakeAccessory("Front Door", services: [FakeService("Lock", type: T.lock, characteristics: [target])]))
+        let error = await refusal { try await CharacteristicAccess.write("LockTargetState", value: 5, on: lock) }
+        guard case .invalidValue? = error else { return XCTFail("\(String(describing: error))") }
+        XCTAssertTrue(target.writes.isEmpty)
     }
 }

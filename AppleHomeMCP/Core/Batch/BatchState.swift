@@ -1,7 +1,7 @@
 import Foundation
 
 /// The core of `get_devices_state`: the state of every device in a selection, read in
-/// parallel. Reading is harmless, so Secure devices are included here.
+/// parallel.
 @MainActor
 enum BatchState {
     /// Seconds one device may take before its cached values are returned instead.

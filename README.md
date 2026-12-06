@@ -8,7 +8,7 @@ This is a fork of [coalsi/HomeMCPBridge](https://github.com/coalsi/HomeMCPBridge
 
 ## Status
 
-Working today: the device, camera and motion tools inherited from upstream, generic characteristic access (`get_accessory`, `read_characteristic`, `write_characteristic`), a separate tool for locks, garage doors, doors and alarms, and a change log. Scenes, TVs, climate, automations, batch control and the event history are planned; their HomeKit-free logic exists and is tested, but is not yet reachable through tools. Packaging as a Claude Desktop extension is not done yet.
+Working today: the device, camera and motion tools inherited from upstream, generic characteristic access (`get_accessory`, `read_characteristic`, `write_characteristic`), control of locks, garage doors and alarms, and a change log. Scenes, TVs, climate, automations, batch control and the event history are planned; their HomeKit-free logic exists and is tested, but is not yet reachable through tools. Packaging as a Claude Desktop extension is not done yet.
 
 ## Requirements
 
@@ -60,12 +60,11 @@ This table is generated from the app's tool registry by `scripts/update-tool-doc
 | `list_devices` | Read | List all HomeKit devices with their ids, names, rooms, types, source, and reachability status. Devices with several controllable services also list them under 'services'. |
 | `list_rooms` | Read | List all rooms in all HomeKit homes. |
 | `get_device_state` | Read | Get the current state of a HomeKit device (on/off, brightness, color, etc.). Address it by id, or by name with optional room and home. An ambiguous name returns the candidates. |
-| `control_device` | Control | Control a HomeKit device. Address it by id, or by name with optional room and home. Actions: on, off, toggle, brightness (0-100), color ({hue, saturation}). Locks, garage doors, doors and security systems need control_secure_device. |
+| `control_device` | Control | Control a HomeKit device. Address it by id, or by name with optional room and home. Actions: on, off, toggle, brightness (0-100), color ({hue, saturation}); lock, unlock (locks); open, close (garage doors, doors); arm_home, arm_away, arm_night, disarm (security systems). |
 | `list_homes` | Read | List all HomeKit homes configured on this Mac. |
 | `get_accessory` | Read | One accessory in full: every service and characteristic with its value read from the device, format, unit, range, step, valid values and whether it is readable, writable and notifying, plus manufacturer, model and firmware. Address it by id, or by name with optional room and home. Values that could not be read are the cached ones, marked cached. |
 | `read_characteristic` | Read | Read one or more characteristics fresh from the device, by catalogue name (such as Brightness) or UUID. If the device cannot be reached, the cached value is returned and marked cached. |
-| `write_characteristic` | Control | Write one characteristic after validating the value against the device's own format, range, step and valid values; returns the previous, requested and read-back values. Booleans accept true, 1 or "on"; enums accept their label. Locks, garage doors, doors and security systems are refused: use control_secure_device for those. |
-| `control_secure_device` | Secure | The only tool that operates locks, garage doors, doors and security systems. Takes the device id (not a name) and one action: lock, unlock, open, close, arm_home, arm_away, arm_night or disarm. Returns the previous, requested and read-back state. |
+| `write_characteristic` | Control | Write one characteristic after validating the value against the device's own format, range, step and valid values; returns the previous, requested and read-back values. Booleans accept true, 1 or "on"; enums accept their label. |
 | `get_change_log` | Read | Every write this server has made or refused, newest first: time, tool, device, characteristic, old and new value, result and error. |
 | `list_cameras` | Read | List all HomeKit cameras. |
 | `capture_snapshot` | Read | Capture a snapshot from a HomeKit camera. Returns base64-encoded JPEG image. |
@@ -77,17 +76,13 @@ This table is generated from the app's tool registry by `scripts/update-tool-doc
 
 Device tools take `id` (from `list_devices`), or `name` with optional `room` and `home`. A name that matches more than one device returns the candidates instead of picking one. A device with several controllable services lists them under `services` in `list_devices`, and one is chosen with the `service` argument.
 
-`control_device` handles lightbulbs, switches, outlets and fans. `write_characteristic` reaches any other writable characteristic by name or UUID. Locks, garage doors, doors and security systems go through `control_secure_device` only (see Safety). Failed calls come back with `isError: true` and a JSON body containing `error` and `success: false`.
+`control_device` handles lightbulbs, switches, outlets, fans, locks, garage doors, doors and security systems. `write_characteristic` reaches any other writable characteristic by name or UUID. Failed calls come back with `isError: true` and a JSON body containing `error` and `success: false`.
 
-## Safety
+## Permissions
 
-The server has no settings of its own. What an assistant may do is decided in the MCP client, per tool, and the server is built so that those permissions mean something:
+The server adds no restrictions of its own: it can do whatever HomeKit lets an app do, including locking and unlocking doors, opening garage doors and arming or disarming alarms. What an assistant may do is decided in the MCP client, per tool. Each tool is annotated as read-only or not, so a client can allow the read-only ones wholesale and ask before the rest.
 
-- `control_secure_device` is the only tool that can lock or unlock a lock, open or close a garage door or door, or arm or disarm a security system. It takes the device id, never a name. Every other tool refuses those devices and says which tool to use. Set this tool to ask every time in your client.
-- Each tool is annotated as read-only or not, so a client can allow the read-only ones wholesale.
-- `write_characteristic` validates every value against the device's own range, step and valid values before writing, and reports the value it read back.
-- Every write, and every refused write, is appended to `~/Library/Application Support/AppleHomeMCP/changes.jsonl` and can be read with `get_change_log`.
-- Writes are capped at 60 per minute; set `APPLEHOMEMCP_WRITES_PER_MINUTE` in the server's environment to change that.
+`write_characteristic` validates every value against the device's own range, step and valid values before writing, and reports the value it read back. Every write is appended to `~/Library/Application Support/AppleHomeMCP/changes.jsonl` and can be read with `get_change_log`.
 
 Nothing leaves the Mac except through the MCP client.
 

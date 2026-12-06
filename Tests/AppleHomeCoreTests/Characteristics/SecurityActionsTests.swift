@@ -2,7 +2,7 @@ import XCTest
 @testable import AppleHomeCore
 
 @MainActor
-final class SecureControlTests: XCTestCase {
+final class SecurityActionsTests: XCTestCase {
     private enum T {
         static let lock = "00000045-0000-1000-8000-0026BB765291"
         static let garage = "00000041-0000-1000-8000-0026BB765291"
@@ -29,36 +29,36 @@ final class SecureControlTests: XCTestCase {
 
     func testLockAndUnlockWriteLockTargetState() async throws {
         let (lock, target) = device(T.lock, T.lockTarget)
-        let unlocked = try await SecureControl.perform("unlock", on: lock)
+        let unlocked = try await SecurityActions.perform("unlock", on: lock)
         XCTAssertEqual(target.writes.last as? Int, 0)
         XCTAssertEqual(unlocked["previous"] as? Int, 1)
         XCTAssertEqual(unlocked["confirmed"] as? Bool, true)
         XCTAssertEqual(unlocked["action"] as? String, "unlock")
-        _ = try await SecureControl.perform(" Lock ", on: lock)
+        _ = try await SecurityActions.perform(" Lock ", on: lock)
         XCTAssertEqual(target.writes.last as? Int, 1)
-        XCTAssertEqual(SecureControl.available(on: lock), ["lock", "unlock"])
+        XCTAssertEqual(SecurityActions.available(on: lock), ["lock", "unlock"])
     }
 
     func testOpenAndCloseOnAGarageDoor() async throws {
         let (garage, target) = device(T.garage, T.doorTarget)
-        _ = try await SecureControl.perform("open", on: garage)
+        _ = try await SecurityActions.perform("open", on: garage)
         XCTAssertEqual(target.writes.last as? Int, 0)
-        _ = try await SecureControl.perform("close", on: garage)
+        _ = try await SecurityActions.perform("close", on: garage)
         XCTAssertEqual(target.writes.last as? Int, 1)
     }
 
     func testOpenAndCloseOnADoorUsePosition() async throws {
         let (door, target) = device(T.door, T.targetPosition, value: 0)
-        _ = try await SecureControl.perform("open", on: door)
+        _ = try await SecurityActions.perform("open", on: door)
         XCTAssertEqual(target.writes.last as? Int, 100)
-        _ = try await SecureControl.perform("close", on: door)
+        _ = try await SecurityActions.perform("close", on: door)
         XCTAssertEqual(target.writes.last as? Int, 0)
     }
 
     func testSecuritySystemStates() async throws {
         let (alarm, target) = device(T.security, T.securityTarget, value: 3)
         for (action, value) in [("arm_home", 0), ("arm_away", 1), ("arm_night", 2), ("disarm", 3)] {
-            _ = try await SecureControl.perform(action, on: alarm)
+            _ = try await SecurityActions.perform(action, on: alarm)
             XCTAssertEqual(target.writes.last as? Int, value, action)
         }
     }
@@ -66,9 +66,9 @@ final class SecureControlTests: XCTestCase {
     func testActionTheDeviceLacksIsRefusedWithWhatItSupports() async {
         let (lock, target) = device(T.lock, T.lockTarget)
         do {
-            _ = try await SecureControl.perform("open", on: lock)
+            _ = try await SecurityActions.perform("open", on: lock)
             XCTFail("expected a throw")
-        } catch let error as SecureControlError {
+        } catch let error as SecurityActionError {
             XCTAssertEqual(error.fields["availableActions"] as? [String], ["lock", "unlock"])
         } catch { XCTFail("\(error)") }
         XCTAssertTrue(target.writes.isEmpty)
@@ -79,31 +79,19 @@ final class SecureControlTests: XCTestCase {
         let lamp = ResolvedDevice(home: FakeHome("Home", rooms: [], accessories: [light]), accessory: light, service: nil)
         for action in ["unlock", "on", "disarm"] {
             do {
-                _ = try await SecureControl.perform(action, on: lamp)
+                _ = try await SecurityActions.perform(action, on: lamp)
                 XCTFail("expected a throw for \(action)")
-            } catch { XCTAssertTrue(error is SecureControlError) }
+            } catch { XCTAssertTrue(error is SecurityActionError) }
         }
-        XCTAssertTrue(SecureControl.available(on: lamp).isEmpty)
+        XCTAssertTrue(SecurityActions.available(on: lamp).isEmpty)
     }
 
     func testOnlyTheLockOnAMixedAccessoryIsWritten() async throws {
         let light = FakeService.lightbulb("Porch Light")
         let (lock, target) = device(T.lock, T.lockTarget, extra: [light])
-        _ = try await SecureControl.perform("unlock", on: lock)
+        _ = try await SecurityActions.perform("unlock", on: lock)
         XCTAssertEqual(target.writes.count, 1)
         XCTAssertTrue(light.characteristics.allSatisfy { ($0 as? FakeCharacteristic)?.writes.isEmpty ?? true })
-    }
-
-    func testGenericWriteStillRefusesAndNamesTheTool() async {
-        let (lock, target) = device(T.lock, T.lockTarget)
-        do {
-            _ = try await CharacteristicAccess.write("LockTargetState", value: 0, on: lock)
-            XCTFail("expected a throw")
-        } catch let error as CharacteristicError {
-            XCTAssertEqual(error.fields["useTool"] as? String, "control_secure_device")
-            XCTAssertTrue(error.message.contains("control_secure_device"))
-        } catch { XCTFail("\(error)") }
-        XCTAssertTrue(target.writes.isEmpty)
     }
 
     func testAnnotationsFollowTheRiskTier() {

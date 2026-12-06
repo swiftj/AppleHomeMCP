@@ -1,37 +1,10 @@
 import Foundation
 import HomeKit
 
-/// Locks, garage doors, doors and security systems, and the record of every write.
-///
-/// These actions have a tool of their own because MCP clients grant permission per tool:
-/// the user can allow everyday control and still be asked about every unlock.
+/// The record of every write the server has made.
 enum SafetyTools {
     static var all: [MCPTool] {
-        [controlSecureDevice, getChangeLog]
-    }
-
-    static let controlSecureDevice = MCPTool(
-        name: SecureControl.toolName,
-        description: "The only tool that operates locks, garage doors, doors and security systems. Takes the device id (not a name) and one action: lock, unlock, open, close, arm_home, arm_away, arm_night or disarm. Returns the previous, requested and read-back state.",
-        inputSchema: [
-            "type": "object",
-            "properties": [
-                "id": ["type": "string", "description": "The device id from list_devices. Names are not accepted here."],
-                "action": ["type": "string", "enum": SecureControl.actionNames, "description": "What to do"]
-            ],
-            "required": ["id", "action"]
-        ],
-        riskTier: .secure,
-        timeout: 30
-    ) { arguments in
-        guard let id = arguments["id"] as? String, let action = arguments["action"] as? String else {
-            throw MCPToolError("control_secure_device needs 'id' and 'action'")
-        }
-        let result = try await ToolSupport.audited(tool: SecureControl.toolName, arguments: arguments, characteristic: action) {
-            try await SecureControl.perform(action, on: try ToolSupport.resolve(["id": id]))
-        }
-        log("  -> \(action) on '\(result["device"] as? String ?? "")'")
-        return result
+        [getChangeLog]
     }
 
     static let getChangeLog = MCPTool(

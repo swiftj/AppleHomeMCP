@@ -64,7 +64,7 @@ enum CharacteristicTools {
 
     static let writeCharacteristic = MCPTool(
         name: "write_characteristic",
-        description: "Write one characteristic after validating the value against the device's own format, range, step and valid values; returns the previous, requested and read-back values. Booleans accept true, 1 or \"on\"; enums accept their label. Locks, garage doors, doors and security systems are refused: use control_secure_device for those.",
+        description: "Write one characteristic after validating the value against the device's own format, range, step and valid values; returns the previous, requested and read-back values. Booleans accept true, 1 or \"on\"; enums accept their label.",
         inputSchema: [
             "type": "object",
             "properties": deviceProperties.merging([

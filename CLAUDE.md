@@ -34,17 +34,15 @@ Tools are `MCPTool` values registered in `MCPServer.makeRegistry()` and defined 
 
 Device tools resolve their target with `DeviceSelector` and `DeviceResolver` (`Core/Addressing`) through the adapters in `HomeKit/HomeKitAdapters.swift`. Service and characteristic names, enum labels and write risk tiers come from `HAPCatalogue` (`Core/Catalogue`).
 
-Generic characteristic access (`get_accessory`, `read_characteristic`, `write_characteristic`) lives in `CharacteristicAccess` (`Core/Characteristics`): describe, locate, validate, read with cached fallback, write with read-back. It refuses Secure-tier writes unless `SecureControl` asks. Later control tools should write through it rather than calling HomeKit directly.
+Generic characteristic access (`get_accessory`, `read_characteristic`, `write_characteristic`) lives in `CharacteristicAccess` (`Core/Characteristics`): describe, locate, validate, read with cached fallback, write with read-back. Later control tools should write through it rather than calling HomeKit directly.
 
-`Core/Scenes`, `Core/Batch`, `Core/Climate` and `Core/Recorder` (SQLite event store) hold tested logic for roadmap items 1, 7, 4 and 10. None of it is registered as a tool or backed by a HomeKit adapter yet; each refuses Secure-tier targets on its own, with no flag to override.
+`Core/Scenes`, `Core/Batch`, `Core/Climate` and `Core/Recorder` (SQLite event store) hold tested logic for roadmap items 1, 7, 4 and 10. None of it is registered as a tool or backed by a HomeKit adapter yet.
 
-## Safety
+## No restrictions of our own
 
-Permission to call a tool belongs to the MCP client (Claude Desktop's per-tool settings); the server has no allowlist, mode or settings of its own. What the server does:
+John's decision (6 December 2026): the server adds no restrictions beyond what HomeKit enforces. Locks, garage doors, doors and security systems are written like any other device, by `control_device` (lock, unlock, open, close, arm_*, disarm via `SecurityActions` in `Core/Characteristics`), `write_characteristic`, and the batch and scene cores. Do not add allowlists, modes, confirmation steps, rate limits or refusals by device type. Permission to call a tool belongs to the MCP client.
 
-- Locks, garage doors, doors and security systems are operated only by `control_secure_device` (`SecureControl` in `Core/Safety`), which takes a device id. Every other write path refuses those targets and names that tool. Keep it that way when adding tools: write through `CharacteristicAccess.write` and never pass `allowSecure` outside `SecureControl`.
-- `tools/list` carries annotations derived from each tool's risk tier (`RiskTier.annotations`).
-- Write tools run inside `ToolSupport.audited`, which applies the write rate limit (60 per minute, `APPLEHOMEMCP_WRITES_PER_MINUTE`) and appends to the change log at `~/Library/Application Support/AppleHomeMCP/changes.jsonl`, read by `get_change_log`.
+What remains is not a restriction: values are validated against the device's own metadata before a write; `tools/list` carries read-only annotations from each tool's risk tier; `RiskTier.secure` and `writeTier` are labels only; and write tools run inside `ToolSupport.audited`, which appends to the change log at `~/Library/Application Support/AppleHomeMCP/changes.jsonl`, read by `get_change_log`.
 
 ## Building and testing
 

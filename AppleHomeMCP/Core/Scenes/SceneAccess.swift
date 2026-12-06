@@ -4,7 +4,8 @@ import Foundation
 /// `SceneEditing.swift`. Everything the scene tools do that can be tested without
 /// HomeKit lives here.
 ///
-/// A scene with any Secure write (lock, garage door, door, alarm) is a Secure scene.
+/// `riskTier(of:)` says whether a scene writes to a lock, garage door, door or alarm; it is
+/// information for the caller and restricts nothing.
 /// `run` refuses those outright. Nothing in this type takes a parameter that changes that.
 @MainActor
 enum SceneAccess {
@@ -176,15 +177,10 @@ enum SceneAccess {
     /// Executes a scene, waits `readBackDelay`, then re-reads every write action's
     /// characteristic and reports requested against read-back for each.
     ///
-    /// A Secure scene is refused before anything is executed. An execution error from
-    /// HomeKit, which covers the whole set, is returned as `executionError` next to the
+    /// An execution error from HomeKit, which covers the whole set, is returned as `executionError` next to the
     /// per-action results rather than thrown, so the read-back is never lost.
     static func run(_ resolved: ResolvedScene) async throws -> [String: Any] {
         let scene = resolved.scene
-        guard riskTier(of: scene) < .secure else {
-            throw SceneError.secureScene(name: scene.name, actions: secureActions(in: scene))
-        }
-
         let actions = ordered(scene.actions)
         // What HomeKit believed before the run, to tell "changed" from "was already there".
         let before = actions.map { $0.write?.characteristic.value }

@@ -257,46 +257,6 @@ final class SceneAccessTests: XCTestCase {
 
     // MARK: Run
 
-    func testRunRefusesASceneWithALockAndExecutesNothing() async throws {
-        let f = SceneFixture()
-        let scene = f.scene("Leave", [f.lampOn, f.lockIt, .opaque()])
-
-        guard case .secureScene(let name, let secure)? = await sceneError({ try await SceneAccess.run(scene) }) else {
-            return XCTFail("expected secureScene")
-        }
-        XCTAssertEqual(name, "Leave")
-        XCTAssertEqual(secure.count, 1)
-        XCTAssertEqual(secure[0]["characteristic"] as? String, "LockTargetState")
-        XCTAssertEqual(secure[0]["accessory"] as? String, "Front Door")
-        XCTAssertEqual(secure[0]["targetLabel"] as? String, "secured")
-
-        XCTAssertTrue(f.home.log.isEmpty, "nothing may be executed")
-        XCTAssertEqual(f.lampPower.value as? Bool, false)
-        XCTAssertEqual(f.lockTarget.value as? Int, 0)
-        XCTAssertTrue(f.lockTarget.writes.isEmpty)
-
-        let error = SceneError.secureScene(name: name, actions: secure)
-        XCTAssertEqual(error.fields["riskTier"] as? String, "secure")
-        XCTAssertEqual((error.fields["secureActions"] as? [[String: Any]])?.count, 1)
-        XCTAssertTrue(JSONSerialization.isValidJSONObject(error.fields))
-        XCTAssertTrue(error.message.contains("Secure"))
-    }
-
-    func testRunRefusesAnUnlockAndAGarageDoorToo() async {
-        let f = SceneFixture()
-        let unlock = FakeSceneAction.write(f.lockTarget, to: 0, service: f.lockService, accessory: f.lock)
-        guard case .secureScene? = await sceneError({ try await SceneAccess.run(f.scene("Arrive", [unlock])) }) else {
-            return XCTFail("expected secureScene")
-        }
-        let target = FakeCharacteristic(SceneFakeType.doorTarget, value: 1, metadata: .init(format: "uint8"))
-        let service = FakeService("Garage", type: SceneFakeType.garage, characteristics: [target])
-        let garage = FakeAccessory("Garage", services: [service])
-        guard case .secureScene? = await sceneError({ try await SceneAccess.run(f.scene("Car", [.write(target, to: 0, service: service, accessory: garage)])) }) else {
-            return XCTFail("expected secureScene")
-        }
-        XCTAssertTrue(f.home.executions.isEmpty)
-    }
-
     func testRunReportsEveryActionThatTookEffect() async throws {
         let f = SceneFixture()
         f.fanPower.value = true     // already on before the run

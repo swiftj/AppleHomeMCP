@@ -226,19 +226,14 @@ enum CharacteristicAccess {
     /// Validates and writes one characteristic, then reads it back.
     ///
     /// Refuses before touching the device when the characteristic is not writable, the
-    /// accessory is unreachable, the value fails validation, or the write is Secure tier
-    /// (lock, garage door, door, alarm). Only `SecureControl` passes `allowSecure`, so those
-    /// writes stay behind their own tool.
-    static func write(_ query: String, value input: Any?, on device: ResolvedDevice, service: String? = nil,
-                      allowSecure: Bool = false) async throws -> [String: Any] {
+    /// accessory is unreachable or the value fails validation. Nothing is refused by device
+    /// type: a lock is written like a lamp, and HomeKit's own rules are the only gate.
+    static func write(_ query: String, value input: Any?, on device: ResolvedDevice, service: String? = nil) async throws -> [String: Any] {
         let located = try locate(query, on: device, service: service)
         let characteristic = located.characteristic
         let name = located.name
 
         guard characteristic.properties.writable else { throw CharacteristicError.notWritable(name: name) }
-        guard allowSecure || located.writeTier < .secure else {
-            throw CharacteristicError.secure(name: name, service: located.serviceName)
-        }
         guard let kind = located.kind else {
             throw CharacteristicError.unsupportedFormat(name: name, format: "unknown")
         }

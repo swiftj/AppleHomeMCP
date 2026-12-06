@@ -1,12 +1,9 @@
 import Foundation
 
-/// The only path that operates locks, garage doors, doors and security systems.
-///
-/// It exists so these actions sit behind their own tool (`control_secure_device`): an MCP
-/// client grants permission per tool, so the user can let light switches through while
-/// approving every unlock. Every other write path refuses Secure-tier characteristics.
+/// Named actions for locks, garage doors, doors and security systems (`control_device`'s
+/// lock, unlock, open, close, arm_* and disarm), each one characteristic write.
 @MainActor
-enum SecureControl {
+enum SecurityActions {
     struct Action {
         let name: String
         let service: String
@@ -33,33 +30,24 @@ enum SecureControl {
         return actions.map(\.name).filter { seen.insert($0).inserted }
     }
 
-    /// The name of the tool, for refusals elsewhere that point to it.
-    nonisolated static let toolName = "control_secure_device"
-
     /// The actions this device supports, given its services.
     static func available(on device: ResolvedDevice) -> [String] {
         var seen = Set<String>()
         return actions.filter { match($0, on: device) != nil }.map(\.name).filter { seen.insert($0).inserted }
     }
 
-    /// Whether a service is a lock, garage door, door or security system.
-    static func isSecure(_ service: ServiceModel) -> Bool {
-        HAPCatalogue.secureServiceUUIDs.contains(HAPUUID.normalize(service.typeUUID))
-    }
-
     /// Performs one action and returns the write result (previous, requested, read-back).
     static func perform(_ name: String, on device: ResolvedDevice) async throws -> [String: Any] {
         let wanted = name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         guard actions.contains(where: { $0.name == wanted }) else {
-            throw SecureControlError.unknownAction(name, valid: actionNames)
+            throw SecurityActionError.unknownAction(name, valid: actionNames)
         }
         guard let (action, service) = actions.lazy.filter({ $0.name == wanted }).compactMap({ action in
             match(action, on: device).map { (action, $0) }
         }).first else {
-            throw SecureControlError.unsupported(action: wanted, device: device.accessory.name, available: available(on: device))
+            throw SecurityActionError.unsupported(action: wanted, device: device.accessory.name, available: available(on: device))
         }
-        var result = try await CharacteristicAccess.write(action.characteristic, value: action.value, on: device,
-                                                          service: service.id, allowSecure: true)
+        var result = try await CharacteristicAccess.write(action.characteristic, value: action.value, on: device, service: service.id)
         result["action"] = action.name
         return result
     }
@@ -75,7 +63,7 @@ enum SecureControl {
     }
 }
 
-enum SecureControlError: Error, LocalizedError {
+enum SecurityActionError: Error, LocalizedError {
     case unknownAction(String, valid: [String])
     case unsupported(action: String, device: String, available: [String])
 

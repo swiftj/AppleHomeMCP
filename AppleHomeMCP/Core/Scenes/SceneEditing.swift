@@ -122,8 +122,7 @@ extension SceneAccess {
     ///
     /// Addressing and value validation are the ones `write_characteristic` uses. Throws
     /// before anything exists when the name is blank or taken, an action cannot be
-    /// resolved, its characteristic is not writable, its value is invalid, or it is a
-    /// Secure write.
+    /// resolved, its characteristic is not writable or its value is invalid.
     static func planCreate(name: String, actions: [[String: Any]], home: String? = nil,
                            in homes: [SceneHomeModel]) throws -> SceneCreatePlan {
         let target = try home.map { try self.home($0, in: homes) } ?? defaultHome(in: homes)
@@ -142,9 +141,7 @@ extension SceneAccess {
     ///     fields plus `characteristic`.
     ///
     /// Actions not named in `set` or `remove` are left alone, so opaque actions always
-    /// survive; removing one is refused. Renaming a built-in scene is refused. A Secure
-    /// write in `set` is refused, including a new target for one the scene already has;
-    /// removing a Secure write is allowed.
+    /// survive; removing one is refused. Renaming a built-in scene is refused.
     static func planUpdate(_ resolved: ResolvedScene, rename: String? = nil,
                            set: [[String: Any]] = [], remove: [[String: Any]] = []) throws -> SceneUpdatePlan {
         let scene = resolved.scene
@@ -210,11 +207,6 @@ extension SceneAccess {
         let (device, located) = try locate(spec, list: list, index: index, home: home)
         let name = located.name
 
-        // The rule `run` applies, applied before the scene can come to contain the write.
-        guard located.writeTier < .secure else {
-            throw SceneError.secureAction(action: index, characteristic: name, service: located.serviceName,
-                                          device: device.accessory.name)
-        }
         do {
             guard located.characteristic.properties.writable else {
                 throw CharacteristicError.notWritable(name: name)

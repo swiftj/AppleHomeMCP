@@ -1,8 +1,8 @@
 import Foundation
 import HomeKit
 
-/// What the tool files share: device resolution, error translation, and the audit
-/// (rate limit and change log) every write goes through.
+/// What the tool files share: device resolution, error translation, and the change log
+/// every write is recorded in.
 enum ToolSupport {
     /// Resolves the device a call addresses. `service` is left to the caller, which may
     /// match it against every service rather than only the controllable ones.
@@ -27,8 +27,7 @@ enum ToolSupport {
         case let error as MCPToolError: return error
         case let error as AddressingError: return MCPToolError(error.message, extra: error.fields)
         case let error as CharacteristicError: return MCPToolError(error.message, extra: error.fields)
-        case let error as SecureControlError: return MCPToolError(error.message, extra: error.fields)
-        case let error as SafetyRefusal: return error.toolError
+        case let error as SecurityActionError: return MCPToolError(error.message, extra: error.fields)
         default: return MCPToolError(error.localizedDescription)
         }
     }
@@ -43,16 +42,11 @@ enum ToolSupport {
         return ChangeLog(url: folder.appendingPathComponent("changes.jsonl"))
     }()
 
-    /// Writes per minute across all tools; set APPLEHOMEMCP_WRITES_PER_MINUTE to change it.
-    static let limiter = WriteRateLimiter(
-        limit: ProcessInfo.processInfo.environment["APPLEHOMEMCP_WRITES_PER_MINUTE"].flatMap(Int.init) ?? 60)
-
-    /// Runs one write under the rate limit and records the outcome in the change log.
+    /// Runs one write and records the outcome in the change log. It restricts nothing.
     /// `body` returns the result of `CharacteristicAccess.write` (or the same keys).
     static func audited(tool: String, arguments: [String: Any], characteristic: String?,
                         _ body: @MainActor () async throws -> [String: Any]) async throws -> [String: Any] {
         do {
-            try limiter.acquire().orThrow()
             let result = try await body()
             record(ChangeLogEntry(
                 time: Date(), tool: tool,
@@ -67,7 +61,7 @@ enum ToolSupport {
             let translated = toolError(error)
             // A HomeKit error means the write was attempted; anything else was stopped before the device.
             let attempted = !(error is MCPToolError || error is AddressingError || error is CharacteristicError
-                || error is SecureControlError || error is SafetyRefusal)
+                || error is SecurityActionError)
             record(ChangeLogEntry(
                 time: Date(), tool: tool,
                 deviceID: arguments["id"] as? String, deviceName: arguments["name"] as? String,

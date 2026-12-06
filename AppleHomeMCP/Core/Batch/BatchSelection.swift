@@ -28,9 +28,6 @@ struct BatchPair {
 }
 
 /// What a batch call is about.
-///
-/// There is deliberately no case, field or flag here that admits Secure devices
-/// (locks, garage doors, doors, security systems) to a batch write.
 enum BatchSelection {
     /// Explicitly listed devices, by id or by name.
     case devices([DeviceSelector])

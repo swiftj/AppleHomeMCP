@@ -1,7 +1,7 @@
 import Foundation
 
 /// What a batch will write, worked out and validated before anything is sent.
-/// Only `BatchPlanner` can make one, so every plan has been through the Secure check.
+/// Only `BatchPlanner` can make one, so every plan has been validated.
 struct BatchPlan {
     /// One validated characteristic write.
     struct Write {
@@ -35,7 +35,7 @@ struct BatchPlan {
     }
 
     let steps: [Step]
-    /// Devices left untouched on purpose. Secure devices always end up here.
+    /// Devices left untouched on purpose, with the reason.
     let skipped: [BatchSkipped]
     let failed: [Failure]
     /// Services a filter without a `type` matched that have no way to carry the action
@@ -137,23 +137,17 @@ enum BatchPlanner {
             self.resolver = resolver
         }
 
-        /// An explicitly listed device. Secure services are skipped and listed, exactly
-        /// as for a filter: naming a lock in a batch does not get it written.
+        /// An explicitly listed device.
         mutating func add(_ selector: DeviceSelector, action: BatchAction, allowRepeats: Bool = false) {
             let identity = BatchPlanner.identity(of: selector)
             do {
                 let (device, services) = try resolver.explicit(selector)
                 let targets = services.map { BatchTarget(home: device.home, accessory: device.accessory, service: $0) }
-                let open = try targets.filter { !$0.isSecure }
-                    .filter { try BatchActionTable.writes(for: action, on: $0.service) != nil }
+                let open = try targets.filter { try BatchActionTable.writes(for: action, on: $0.service) != nil }
 
                 if open.isEmpty {
-                    if let secure = targets.first(where: \.isSecure) {
-                        skip(.secure(secure))
-                    } else {
-                        fail(identity.merging(["id": device.accessory.id, "name": device.accessory.name]) { _, new in new },
-                             message: "'\(device.accessory.name)' does not support action '\(action.name)'", fields: [:])
-                    }
+                    fail(identity.merging(["id": device.accessory.id, "name": device.accessory.name]) { _, new in new },
+                         message: "'\(device.accessory.name)' does not support action '\(action.name)'", fields: [:])
                     return
                 }
 
@@ -176,10 +170,6 @@ enum BatchPlanner {
 
         /// One service, from a filter or already picked from an explicit device.
         mutating func add(_ target: BatchTarget, action: BatchAction, listUnsupported: Bool, allowRepeats: Bool = false) {
-            if target.isSecure {
-                skip(.secure(target))
-                return
-            }
             do {
                 guard let wanted = try BatchActionTable.writes(for: action, on: target.service) else {
                     if listUnsupported {
@@ -194,11 +184,6 @@ enum BatchPlanner {
                 var writes: [BatchPlan.Write] = []
                 for (query, value) in wanted {
                     let located = try CharacteristicAccess.locate(query, on: target.device)
-                    // Belt and braces: a Secure characteristic never becomes a planned write.
-                    guard located.writeTier < .secure else {
-                        skip(.secure(target))
-                        return
-                    }
                     guard located.characteristic.properties.writable else {
                         throw CharacteristicError.notWritable(name: located.name)
                     }

@@ -30,68 +30,30 @@ final class BatchControlTests: XCTestCase {
         do { _ = try await body(); return nil } catch { return error }
     }
 
-    // MARK: Secure devices
+    // MARK: Locks are devices like any other
 
-    func testRoomWithALockLeavesTheLockUntouchedAndListsItAsSkipped() async throws {
-        let lamp = FakeLight("Lamp", room: hall)
-        let spot = FakeLight("Spot", room: hall)
-        let lock = FakeLock("Front Door", room: hall)
-        let elsewhere = FakeLight("Desk", room: office)
-        let homes = home([lamp.accessory, spot.accessory, lock.accessory, sensor("Motion", room: hall), elsewhere.accessory])
-
-        let plan = try BatchPlanner.plan(.filter(BatchFilter(room: "hall")), action: .off, homes: homes)
-        XCTAssertEqual(plan.steps.map(\.target.accessory.name), ["Lamp", "Spot"])
-        XCTAssertEqual(plan.skipped.map(\.target.accessory.name), ["Front Door"])
-        XCTAssertEqual(plan.skipped.first?.reason, .secure)
-        XCTAssertEqual(plan.ignored, 1, "the motion sensor cannot be switched and is not listed")
-
-        let result = try await BatchExecutor.run(plan)
-        XCTAssertEqual(lamp.power.value as? Bool, false)
-        XCTAssertEqual(spot.power.value as? Bool, false)
-        XCTAssertEqual(elsewhere.power.value as? Bool, true)
-        XCTAssertTrue(lock.target.writes.isEmpty)
-        XCTAssertEqual(lock.target.value as? Int, 1)
-
-        XCTAssertEqual(result.summary, .init(succeeded: 2, failed: 0, skipped: 1, unreachable: 0))
-        let skipped = try XCTUnwrap(entry("Front Door", in: result))
-        XCTAssertEqual(skipped.status, .skipped)
-        XCTAssertEqual(skipped.dictionary["reason"] as? String, "secure")
-        XCTAssertEqual(skipped.dictionary["riskTier"] as? String, "secure")
-        XCTAssertTrue(JSONSerialization.isValidJSONObject(result.dictionary))
-    }
-
-    func testExplicitlyListedSecureDevicesAreSkippedToo() async throws {
-        let lamp = FakeLight("Lamp", room: hall, on: false)
-        let lock = FakeLock("Front Door", room: hall)
-        let homes = home([lamp.accessory, lock.accessory])
-        let selection = BatchSelection.devices([DeviceSelector(target: .id(lock.accessory.id)),
-                                                DeviceSelector(target: .id(lamp.accessory.id))])
-
-        let result = try await BatchExecutor.run(BatchPlanner.plan(selection, action: .on, homes: homes))
-        XCTAssertEqual(result.summary, .init(succeeded: 1, failed: 0, skipped: 1, unreachable: 0))
-        XCTAssertEqual(lamp.power.value as? Bool, true)
-        XCTAssertTrue(lock.target.writes.isEmpty)
-    }
-
-    func testRawSecureCharacteristicIsSkippedByIdByServiceIdAndInPairs() async throws {
-        let lock = FakeLock("Front Door", room: hall)
-        let homes = home([lock.accessory])
+    func testALockIsWrittenWhenAskedByIdByPairOrByTypeFilter() async throws {
         let unlock = BatchAction.characteristic("LockTargetState", value: 0)
-        let serviceID = lock.accessory.services[1].id
-
-        for selection in [
-            BatchSelection.devices([DeviceSelector(target: .id(lock.accessory.id))]),
-            .devices([DeviceSelector(target: .id(serviceID))]),
-            .devices([DeviceSelector(target: .name("Front Door", room: nil, home: nil), service: "LockMechanism")]),
-            .pairs([BatchPair(device: DeviceSelector(target: .id(lock.accessory.id)), action: unlock)]),
-            .filter(BatchFilter(type: "lock"))
-        ] {
-            let plan = try BatchPlanner.plan(selection, action: unlock, homes: homes)
-            XCTAssertTrue(plan.steps.isEmpty)
-            XCTAssertEqual(plan.skipped.map(\.reason), [.secure])
+        for make in [
+            { (lock: FakeLock) in BatchSelection.devices([DeviceSelector(target: .id(lock.accessory.id))]) },
+            { lock in .pairs([BatchPair(device: DeviceSelector(target: .id(lock.accessory.id)), action: unlock)]) },
+            { _ in .filter(BatchFilter(type: "lock")) }
+        ] as [(FakeLock) -> BatchSelection] {
+            let lock = FakeLock("Front Door", room: hall)
+            let plan = try BatchPlanner.plan(make(lock), action: unlock, homes: home([lock.accessory]))
+            XCTAssertTrue(plan.skipped.isEmpty)
             let result = try await BatchExecutor.run(plan)
-            XCTAssertEqual(result.summary.skipped, 1)
+            XCTAssertEqual(result.summary.succeeded, 1)
+            XCTAssertEqual(lock.target.writes.last as? Int, 0)
         }
+    }
+
+    func testSwitchingARoomOffDoesNotTouchItsLockBecauseALockHasNoPower() async throws {
+        let lamp = FakeLight("Lamp", room: hall)
+        let lock = FakeLock("Front Door", room: hall)
+        let plan = try BatchPlanner.plan(.filter(BatchFilter(room: "hall")), action: .off, homes: home([lamp.accessory, lock.accessory]))
+        XCTAssertEqual(plan.steps.map(\.target.accessory.name), ["Lamp"])
+        _ = try await BatchExecutor.run(plan)
         XCTAssertTrue(lock.target.writes.isEmpty)
     }
 
@@ -111,7 +73,7 @@ final class BatchControlTests: XCTestCase {
         let result = try await BatchExecutor.run(BatchPlanner.plan(.filter(BatchFilter()), action: .off, homes: home([garage, alarm])))
         XCTAssertEqual(power.value as? Bool, false)
         XCTAssertTrue(door.writes.isEmpty)
-        XCTAssertEqual(result.summary, .init(succeeded: 1, failed: 0, skipped: 2, unreachable: 0))
+        XCTAssertEqual(result.summary, .init(succeeded: 1, failed: 0, skipped: 0, unreachable: 0))
     }
 
     // MARK: Limit and dry run

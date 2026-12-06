@@ -8,8 +8,6 @@ enum CharacteristicError: Error, LocalizedError {
     case notReadable(name: String)
     case notWritable(name: String)
     case unreachable(accessory: String)
-    /// The write needs the safety gate (locks, garage doors, doors, alarms).
-    case secure(name: String, service: String)
     case unsupportedFormat(name: String, format: String)
     case invalidValue(name: String, reason: String, fields: [String: Any])
 
@@ -25,8 +23,6 @@ enum CharacteristicError: Error, LocalizedError {
             return "\(name) is not writable"
         case .unreachable(let accessory):
             return "Device not reachable: \(accessory)"
-        case .secure(let name, let service):
-            return "\(name) on a \(service) service belongs to a lock, garage door, door or alarm. Use \(SecureControl.toolName) for these"
         case .unsupportedFormat(let name, let format):
             return "\(name) has format '\(format)', which cannot be written"
         case .invalidValue(let name, let reason, _):
@@ -40,8 +36,6 @@ enum CharacteristicError: Error, LocalizedError {
             return ["available": available]
         case .ambiguous(_, let services):
             return ["services": services.map(\.dictionary)]
-        case .secure:
-            return ["riskTier": RiskTier.secure.rawValue, "useTool": SecureControl.toolName]
         case .invalidValue(_, _, let fields):
             return fields
         case .notReadable, .notWritable, .unreachable, .unsupportedFormat:

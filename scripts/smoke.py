@@ -12,7 +12,7 @@ import glob, json, os, subprocess, sys, threading
 EXPECTED_TOOLS = {
     "list_devices", "list_rooms", "get_device_state", "control_device", "list_homes",
     "get_accessory", "read_characteristic", "write_characteristic",
-    "control_secure_device", "get_change_log",
+    "get_change_log",
     "list_cameras", "capture_snapshot",
     "list_motion_sensors", "get_motion_state", "subscribe_events", "get_pending_events",
 }

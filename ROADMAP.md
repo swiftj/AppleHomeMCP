@@ -319,28 +319,25 @@ Devices, rooms, zones and groups can be renamed and reorganised through tools. P
 
 **Done when** a rename, a room move and a zone edit made through the tools each appear in the Home app, and deleting a non-empty room without a dry run is refused.
 
-## Item 9: Safety
+## Item 9: Record of changes
 
-Revised on 6 December 2026: the app has no interface, and permission to use a tool is the MCP client's job. The server is meant to be installed as a Claude Desktop extension, whose per-tool permission settings replace the allowlist, Safety pane, confirmation dialog and global mode this item first described. The server's part is to make those client permissions meaningful and to keep a record.
+Revised twice on 6 December 2026. The server adds no restrictions of its own: no allowlist, no modes, no separate tool for locks, no rate limit. What a device accepts is decided by HomeKit, and what an assistant may call is decided in the MCP client's per-tool permissions (the server is meant to be installed as a Claude Desktop extension). The earlier designs, an in-app safety gate and then a `control_secure_device` tool, were built and removed.
 
 | Tool | Purpose | Risk tier |
 | --- | --- | --- |
-| `control_secure_device` | The only tool that can operate a lock, garage door, door or alarm | Secure |
-| `get_change_log` | Every write the server has made or refused: time, tool, device, characteristic, old and new value, result | Read |
+| `get_change_log` | Every write the server has made or that failed: time, tool, device, characteristic, old and new value, result | Read |
 
 **Design notes**
 
-- **Separate tool.** Clients grant permission per tool, so Secure actions have a tool of their own: the user can allow everyday control and still be asked about every unlock. `control_device`, `write_characteristic`, `control_devices` and `run_scene` refuse Secure targets and name `control_secure_device`.
-- **Annotations.** `tools/list` marks each tool read-only or not, and Configure and Secure tools destructive, from its risk tier, so a client can sort them.
-- **Unambiguous targets.** `control_secure_device` takes the device id, not a name.
-- **Change log.** Append-only JSON Lines file in Application Support (`AppleHomeMCP/changes.jsonl`), rotated by size. Refusals are logged too.
-- **Rate limit.** A cap on writes per minute (default 60, `APPLEHOMEMCP_WRITES_PER_MINUTE`).
-- **No in-app settings.** There is no allowlist, mode or confirmation dialog in the server. Anything configurable arrives as an environment variable, which an extension can set.
+- **No device is special.** `control_device` locks, unlocks, opens, closes, arms and disarms; `write_characteristic`, batches and scenes treat a lock like a lamp. Wherever this document says an action is held by the safety gate, skipped or refused because it is Secure, that no longer applies.
+- **Validation is not a restriction.** Values are still checked against the device's own format, range, step and valid values before writing, and read back afterwards.
+- **Annotations.** `tools/list` marks each tool read-only or not from its risk tier, so a client can sort them. `get_accessory` still labels lock, garage door, door and alarm characteristics with `writeTier: secure`, as information.
+- **Change log.** Append-only JSON Lines file in Application Support (`AppleHomeMCP/changes.jsonl`), rotated by size.
 - **No interface.** HomeKit exists on the Mac only for Catalyst apps and serves device reads and writes only to an app in the foreground state, so the process keeps one fully transparent, click-through window and runs as an accessory app (no Dock icon). See `App/HeadlessWindow.swift`.
 
-**Done when** `control_device` and `write_characteristic` refuse every lock, garage and alarm action and name the right tool; `control_secure_device` locks and unlocks a real lock; a scene containing a lock cannot be run through `run_scene`; and every write appears in `get_change_log`.
+**Done when** every write appears in `get_change_log`, and `control_device` locks and unlocks a real lock.
 
-**Status.** Built and checked read-only against the real home, including the refusals. Not yet done: a real lock or unlock through `control_secure_device` (needs a hand test), the scene rule (item 1 is not wired to tools yet), and packaging as a Claude Desktop extension.
+**Status.** Built and checked read-only against the real home. Not yet done: a real lock or unlock (needs a hand test) and packaging as a Claude Desktop extension.
 
 ## Item 10: Event delivery and history
 
@@ -384,7 +381,7 @@ Decisions to make before step 0:
 - [x] Fork name: AppleHomeMCP, bundle identifier `com.swiftj.AppleHomeMCP`. Still open: whether the repository is public from the start
 - [x] Signing route: A. The free Personal Team build was granted HomeKit on 6 December 2026
 - [x] Govee and Scrypted plugins removed
-- [x] Secure control is wanted. First gated in the app; revised on 6 December 2026 to a separate tool, with permissions left to the MCP client (item 9)
+- [x] No restrictions beyond HomeKit's own: locks, garage doors and alarms are controlled like any device, and permissions are left to the MCP client (item 9)
 - [x] No interface: a pure MCP server, to be installed as a Claude Desktop extension. The settings window, menu bar item and MCPPost are removed
 - [ ] Event retention period
 - [ ] Packaging as a Claude Desktop extension, and the signing that needs (a free Personal Team profile expires after 7 days)

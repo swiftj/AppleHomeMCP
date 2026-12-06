@@ -5,8 +5,8 @@ import Foundation
 /// - read: listing and state; never changes anything.
 /// - control: everyday device control (lights, switches, TVs, climate, blinds).
 /// - configure: changes to the home's structure (scenes, automations, names, rooms).
-/// - secure: locks, garage doors, doors and alarms. Only `control_secure_device` performs these,
-///   so an MCP client can ask for approval on that one tool.
+/// - secure: writes to locks, garage doors, doors and alarms. A label for clients and
+///   callers (see `get_accessory`'s writeTier); the server does not restrict them.
 enum RiskTier: String, Codable, CaseIterable, Comparable {
     case read
     case control

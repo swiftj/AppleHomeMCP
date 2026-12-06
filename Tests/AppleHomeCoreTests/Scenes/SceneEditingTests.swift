@@ -93,28 +93,6 @@ final class SceneEditingTests: XCTestCase {
         XCTAssertTrue(f.home.scenes.isEmpty)
     }
 
-    func testCreateRefusesASecureActionAndSaysWhy() async {
-        let f = SceneFixture()
-        let error = await sceneError({
-            try SceneAccess.planCreate(name: "Leave", actions: [
-                ["name": "Lamp", "characteristic": "On", "value": false],
-                ["name": "Front Door", "characteristic": "LockTargetState", "value": "secured"]
-            ], in: [f.home])
-        })
-        guard case .secureAction(let index, let characteristic, let service, let device)? = error else {
-            return XCTFail("expected secureAction")
-        }
-        XCTAssertEqual(index, 1)
-        XCTAssertEqual(characteristic, "LockTargetState")
-        XCTAssertEqual(service, "LockMechanism")
-        XCTAssertEqual(device, "Front Door")
-        XCTAssertEqual(error?.fields["riskTier"] as? String, "secure")
-        XCTAssertEqual(error?.fields["action"] as? Int, 1)
-        XCTAssertTrue(error?.message.contains("would make the scene Secure") ?? false)
-        XCTAssertTrue(f.home.log.isEmpty)
-        XCTAssertTrue(f.home.scenes.isEmpty)
-    }
-
     func testCreateRefusesDuplicatesBlankAndTakenNames() async {
         let f = SceneFixture()
         f.scene("Movie", [f.lampOn])
@@ -228,41 +206,6 @@ final class SceneEditingTests: XCTestCase {
         XCTAssertEqual(id, media.id)
         XCTAssertEqual(scene.scene.actions.count, 2)
         XCTAssertTrue(f.home.log.isEmpty)
-    }
-
-    func testUpdateRefusesAddingOrRetargetingASecureAction() async throws {
-        let f = SceneFixture()
-        let plain = f.scene("Leave", [f.lampOn])
-        let lockSpec: [String: Any] = ["name": "Front Door", "characteristic": "LockTargetState", "value": 1]
-        let adding = await sceneError({ try SceneAccess.planUpdate(plain, set: [lockSpec]) })
-        guard case .secureAction? = adding else { return XCTFail("expected secureAction") }
-        XCTAssertEqual(adding?.fields["riskTier"] as? String, "secure")
-        XCTAssertTrue(adding?.message.contains("would make the scene Secure") ?? false)
-
-        // A scene made Secure in the Home app: its lock target cannot be flipped from here either.
-        let secure = f.scene("Good Night", kind: .sleep, [f.lockIt, f.lampOn])
-        guard case .secureAction? = await sceneError({
-            try SceneAccess.planUpdate(secure, set: [["name": "Front Door", "characteristic": "LockTargetState", "value": 0]])
-        }) else { return XCTFail("expected secureAction") }
-
-        XCTAssertTrue(f.home.log.isEmpty)
-        XCTAssertEqual(plain.scene.actions.count, 1)
-        XCTAssertEqual(SceneAccess.riskTier(of: plain.scene), .control)
-    }
-
-    func testUpdateCanEditOrStripASecureSceneWithoutTouchingTheLock() async throws {
-        let f = SceneFixture()
-        let lockIt = f.lockIt
-        let scene = f.scene("Leave", [lockIt, f.lampOn])
-
-        _ = try await SceneAccess.update(try SceneAccess.planUpdate(scene, set: [["name": "Fan", "characteristic": "On", "value": false]]))
-        XCTAssertEqual(SceneAccess.riskTier(of: scene.scene), .secure, "still Secure, still refused by run")
-        guard case .secureScene? = await sceneError({ try await SceneAccess.run(scene) }) else { return XCTFail("expected secureScene") }
-
-        _ = try await SceneAccess.update(try SceneAccess.planUpdate(scene, remove: [["actionId": lockIt.id]]))
-        XCTAssertEqual(SceneAccess.riskTier(of: scene.scene), .control)
-        XCTAssertTrue(f.lockTarget.writes.isEmpty)
-        XCTAssertTrue(f.home.executions.isEmpty)
     }
 
     func testBuiltInScenesCannotBeRenamedButTheirActionsCanChange() async throws {

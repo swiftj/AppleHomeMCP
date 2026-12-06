@@ -13,11 +13,6 @@ enum SceneError: Error, LocalizedError {
     /// More than one home and none is primary, so `home` must be given.
     case homeRequired(available: [String])
 
-    /// The scene writes to a lock, garage door, door or alarm. `actions` lists those writes.
-    case secureScene(name: String, actions: [[String: Any]])
-    /// An edit would put a Secure write into a scene. `action` is its index in the request.
-    case secureAction(action: Int, characteristic: String, service: String, device: String)
-
     /// Deleting or renaming a scene that is not a user scene.
     case protectedScene(name: String, kind: SceneKind, operation: String)
     case invalidName(reason: String)
@@ -53,10 +48,6 @@ enum SceneError: Error, LocalizedError {
             return "Home not found: \(home)"
         case .homeRequired:
             return "There is more than one home. Give 'home'"
-        case .secureScene(let name, let actions):
-            return "'\(name)' is a Secure scene: \(actions.count) of its actions write to a lock, garage door, door or alarm. Secure scenes cannot be run here"
-        case .secureAction(_, let characteristic, let service, let device):
-            return "\(characteristic) on the \(service) service of '\(device)' is a Secure write (locks, garage doors, doors and alarms). It would make the scene Secure, and Secure scenes can neither be run nor built here"
         case .protectedScene(let name, let kind, let operation):
             if kind.isBuiltIn {
                 return "'\(name)' is a built-in scene (\(kind.label)). Built-in scenes cannot be \(operation)"
@@ -96,10 +87,6 @@ enum SceneError: Error, LocalizedError {
             return ["candidates": candidates]
         case .homeNotFound(_, let available), .homeRequired(let available):
             return ["homes": available]
-        case .secureScene(_, let actions):
-            return ["riskTier": RiskTier.secure.rawValue, "secureActions": actions]
-        case .secureAction(let action, _, _, _):
-            return ["riskTier": RiskTier.secure.rawValue, "action": action]
         case .protectedScene(_, let kind, _):
             return ["type": kind.label, "builtIn": kind.isBuiltIn]
         case .invalidAction(_, let action, _, let fields):
