@@ -13,7 +13,7 @@ final class MCPToolRegistryTests: XCTestCase {
         let payload = registry.listPayload()
         XCTAssertEqual(payload.map { $0["name"] as? String }, ["zebra", "alpha", "mango"])
         for entry in payload {
-            XCTAssertEqual(Set(entry.keys), ["name", "description", "inputSchema"])
+            XCTAssertEqual(Set(entry.keys), ["name", "description", "inputSchema", "annotations"])
             XCTAssertTrue(entry["inputSchema"] is [String: Any])
         }
         XCTAssertEqual(payload[1]["description"] as? String, "Tool alpha.")

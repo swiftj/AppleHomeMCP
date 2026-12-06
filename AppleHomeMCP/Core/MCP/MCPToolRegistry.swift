@@ -42,7 +42,8 @@ final class MCPToolRegistry {
     /// The `tools` array of a `tools/list` result: name, description and inputSchema per tool.
     func listPayload() -> [[String: Any]] {
         tools.map { tool in
-            ["name": tool.name, "description": tool.description, "inputSchema": tool.inputSchema]
+            ["name": tool.name, "description": tool.description, "inputSchema": tool.inputSchema,
+             "annotations": tool.riskTier.annotations]
         }
     }
 }

@@ -12,6 +12,7 @@ import glob, json, os, subprocess, sys, threading
 EXPECTED_TOOLS = {
     "list_devices", "list_rooms", "get_device_state", "control_device", "list_homes",
     "get_accessory", "read_characteristic", "write_characteristic",
+    "control_secure_device", "get_change_log",
     "list_cameras", "capture_snapshot",
     "list_motion_sensors", "get_motion_state", "subscribe_events", "get_pending_events",
 }
@@ -36,6 +37,7 @@ def main():
     timer = threading.Timer(TIMEOUT * (len(READ_ONLY_CALLS) + 2), proc.kill)
     timer.start()
     failures = []
+    devices = []
 
     def rpc(msg_id, method, params=None):
         msg = {"jsonrpc": "2.0", "id": msg_id, "method": method}
@@ -59,7 +61,10 @@ def main():
         print(f"initialize: {info.get('name')} {info.get('version')}, "
               f"protocol {init.get('result', {}).get('protocolVersion')}")
 
-        tools = {t["name"] for t in rpc(2, "tools/list").get("result", {}).get("tools", [])}
+        listed = rpc(2, "tools/list").get("result", {}).get("tools", [])
+        tools = {t["name"] for t in listed}
+        if any("readOnlyHint" not in t.get("annotations", {}) for t in listed):
+            failures.append("tools/list: a tool has no readOnlyHint annotation")
         print(f"tools/list: {len(tools)} tools")
         if tools != EXPECTED_TOOLS:
             failures.append(f"tools/list: missing {sorted(EXPECTED_TOOLS - tools)}, "
@@ -75,6 +80,21 @@ def main():
             if "error" in payload:
                 failures.append(f"{name}: {payload['error']}")
             print(f"{name}: count={payload.get('count')}")
+            if name == "list_devices":
+                devices = payload.get("devices", [])
+
+        # A fresh read proves HomeKit still serves device access: it refuses an app that
+        # is not in the foreground state, which the windowless launch has to preserve.
+        target = next((d for d in devices if d.get("reachable")), None)
+        if target is None:
+            print("fresh read: skipped, no reachable device")
+        else:
+            reply = rpc(100, "tools/call", {"name": "read_characteristic", "arguments": {
+                "id": target["id"], "service": "AccessoryInformation", "characteristic": "Name"}})
+            read = json.loads(reply["result"]["content"][0]["text"])["characteristics"][0]
+            print(f"fresh read: cached={read.get('cached')} error={read.get('readError') or read.get('error')}")
+            if read.get("cached") is not False:
+                failures.append(f"fresh read failed: {read.get('readError') or read.get('error')}")
     finally:
         timer.cancel()
         proc.kill()

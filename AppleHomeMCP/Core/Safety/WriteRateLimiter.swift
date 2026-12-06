@@ -27,7 +27,7 @@ final class WriteRateLimiter: @unchecked Sendable {
         return currentLimit
     }
 
-    /// Applies a new limit, for when the settings change. Writes already counted stay counted.
+    /// Applies a new limit. Writes already counted stay counted.
     func setLimit(_ limit: Int) {
         lock.lock()
         defer { lock.unlock() }
@@ -62,18 +62,18 @@ final class WriteRateLimiter: @unchecked Sendable {
             "writesInWindow": stamps.count,
             "requested": count
         ]
-        var advice = "The user can raise the limit."
+        var advice = "The limit is set with APPLEHOMEMCP_WRITES_PER_MINUTE."
         if count <= currentLimit {
             // Enough room opens once this many of the oldest writes have left the window.
             let mustExpire = stamps.count + count - currentLimit
             let wait = max(0, stamps[mustExpire - 1].addingTimeInterval(window).timeIntervalSince(now))
             let seconds = max(1, Int(wait.rounded(.up)))
             fields["retryAfterSeconds"] = seconds
-            advice = "Try again in \(seconds) second\(seconds == 1 ? "" : "s"), or the user can raise the limit."
+            advice = "Try again in \(seconds) second\(seconds == 1 ? "" : "s")."
         } else if currentLimit > 0 {
-            advice = "This call needs \(count) writes at once, more than the limit allows; split it up, or the user can raise the limit."
+            advice = "This call needs \(count) writes at once, more than the limit allows; split it up."
         }
-        return SafetyPolicy.refuse(
+        return SafetyDecision.refuse(
             .rateLimited,
             "Refused: the limit of \(currentLimit) write\(currentLimit == 1 ? "" : "s") per \(Int(window)) seconds has been reached. \(advice)",
             fields

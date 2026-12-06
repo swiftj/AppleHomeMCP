@@ -104,18 +104,8 @@ class ContactSensorManager: NSObject, HMAccessoryDelegate {
 
         // ContactState: 0 = detected (closed), 1 = not detected (open)
         let isOpen = contactValue == 1
-        let home = HomeKitManager.shared.homeManager.homes.first { $0.accessories.contains(accessory) }
-
         log("Contact: \(accessory.name) -> \(isOpen ? "OPEN" : "closed")")
 
-        // Post to MCPPost endpoint
-        MCPPostManager.shared.postContactEvent(
-            sensorName: accessory.name,
-            sensorId: accessory.uniqueIdentifier.uuidString,
-            room: accessory.room?.name ?? "Unknown",
-            home: home?.name ?? "Unknown",
-            isOpen: isOpen
-        )
     }
 
     private func findContactSensor(name: String) -> (HMAccessory, HMHome)? {

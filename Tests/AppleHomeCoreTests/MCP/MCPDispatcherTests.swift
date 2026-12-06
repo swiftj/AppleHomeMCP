@@ -171,7 +171,7 @@ final class MCPDispatcherTests: XCTestCase {
         let tools = try XCTUnwrap((reply["result"] as? [String: Any])?["tools"] as? [[String: Any]])
         XCTAssertEqual(tools.map { $0["name"] as? String }, ["echo", "second"])
         for tool in tools {
-            XCTAssertEqual(Set(tool.keys), ["name", "description", "inputSchema"])
+            XCTAssertEqual(Set(tool.keys), ["name", "description", "inputSchema", "annotations"])
         }
         let schema = try XCTUnwrap(tools[1]["inputSchema"] as? [String: Any])
         XCTAssertEqual(schema["type"] as? String, "object")

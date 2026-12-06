@@ -6,17 +6,11 @@ import UIKit
 import AppKit
 #endif
 
-/// AppleHomeMCP - Native macOS Menu Bar App for HomeKit MCP Server
-///
-/// Features:
-/// - Menu bar icon with status (on Mac Catalyst)
-/// - Status window showing activity log
-/// - Native HomeKit access
-/// - MCP protocol over stdio (for Claude Code integration)
+/// AppleHomeMCP: a HomeKit MCP server over stdin/stdout, with no interface of its own.
 
 // MARK: - Main
 
-// Prints the tool table for the README and exits. Touches neither HomeKit nor the UI,
+// Prints the tool table for the README and exits. Touches neither HomeKit nor UIKit,
 // so it also works in an unsigned build.
 if CommandLine.arguments.contains("--tools-markdown") {
     print(MCPServer.toolsMarkdown())

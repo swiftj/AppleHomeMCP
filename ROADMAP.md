@@ -319,35 +319,28 @@ Devices, rooms, zones and groups can be renamed and reorganised through tools. P
 
 **Done when** a rename, a room move and a zone edit made through the tools each appear in the Home app, and deleting a non-empty room without a dry run is refused.
 
-## Item 9: Safety gate
+## Item 9: Safety
 
-Every tool carries a risk tier, and locks, garage doors and alarms are off by default and controlled through a separate tool. Today `control_device` unlocks a door or opens a garage with the same call that turns on a lamp, with no check of any kind.
-
-| Tier | Covers | Default |
-| --- | --- | --- |
-| Read | Listing, state, scenes, automations, events | On |
-| Control | Lights, switches, TVs, climate, blinds, running ordinary scenes | On |
-| Configure | Creating or editing scenes and automations, renames, rooms, zones, groups | On, logged |
-| Secure | Lock and unlock, garage and door open and close, alarm arm and disarm, and any scene or automation containing those | Off until enabled per device |
+Revised on 6 December 2026: the app has no interface, and permission to use a tool is the MCP client's job. The server is meant to be installed as a Claude Desktop extension, whose per-tool permission settings replace the allowlist, Safety pane, confirmation dialog and global mode this item first described. The server's part is to make those client permissions meaningful and to keep a record.
 
 | Tool | Purpose | Risk tier |
 | --- | --- | --- |
 | `control_secure_device` | The only tool that can operate a lock, garage door, door or alarm | Secure |
-| `get_safety_settings` | Current mode, which devices are enabled for Secure control, limits | Read |
-| `get_change_log` | Every write the server has made: time, tool, device, characteristic, old and new value, result | Read |
+| `get_change_log` | Every write the server has made or refused: time, tool, device, characteristic, old and new value, result | Read |
 
 **Design notes**
 
-- **Separate tool.** Secure actions live in their own tool so an MCP client can require approval for it on every call while letting light switches through. `control_device`, `write_characteristic`, `control_devices` and `run_scene` refuse Secure targets and name the right tool.
-- **Per-device allowlist.** A Safety pane in the app lists each lock, garage door, door and alarm with a switch, all off after install. Settings change only in the app, never through a tool.
-- **Confirmation on the Mac.** An optional setting shows a native dialog on the Mac for each Secure action, with a timeout that refuses. This is the only check that does not depend on the MCP client.
-- **Global mode.** Read-only, Control, or Full, selectable in the app and shown in the menu bar.
-- **Change log.** Append-only JSON Lines file in the app's Application Support folder, rotated by size.
-- **Limits.** A cap on writes per minute and on devices per batch, both configurable.
-- **Unambiguous targets.** Secure actions require the device id, not a name.
-- **Event forwarding.** MCPPost sends home activity to a configured HTTP endpoint. Warn in the UI when the endpoint is not on the local machine.
+- **Separate tool.** Clients grant permission per tool, so Secure actions have a tool of their own: the user can allow everyday control and still be asked about every unlock. `control_device`, `write_characteristic`, `control_devices` and `run_scene` refuse Secure targets and name `control_secure_device`.
+- **Annotations.** `tools/list` marks each tool read-only or not, and Configure and Secure tools destructive, from its risk tier, so a client can sort them.
+- **Unambiguous targets.** `control_secure_device` takes the device id, not a name.
+- **Change log.** Append-only JSON Lines file in Application Support (`AppleHomeMCP/changes.jsonl`), rotated by size. Refusals are logged too.
+- **Rate limit.** A cap on writes per minute (default 60, `APPLEHOMEMCP_WRITES_PER_MINUTE`).
+- **No in-app settings.** There is no allowlist, mode or confirmation dialog in the server. Anything configurable arrives as an environment variable, which an extension can set.
+- **No interface.** HomeKit exists on the Mac only for Catalyst apps and serves device reads and writes only to an app in the foreground state, so the process keeps one fully transparent, click-through window and runs as an accessory app (no Dock icon). See `App/HeadlessWindow.swift`.
 
-**Done when** a fresh install refuses every lock, garage and alarm action; enabling one device in the app allows only that device; a scene containing a lock cannot be run through `run_scene`; and every write appears in `get_change_log`.
+**Done when** `control_device` and `write_characteristic` refuse every lock, garage and alarm action and name the right tool; `control_secure_device` locks and unlocks a real lock; a scene containing a lock cannot be run through `run_scene`; and every write appears in `get_change_log`.
+
+**Status.** Built and checked read-only against the real home, including the refusals. Not yet done: a real lock or unlock through `control_secure_device` (needs a hand test), the scene rule (item 1 is not wired to tools yet), and packaging as a Claude Desktop extension.
 
 ## Item 10: Event delivery and history
 
@@ -367,7 +360,7 @@ One recorder captures every state change in the home to a local database, and to
 - **Source tagging.** HomeKit does not say who caused a change. The recorder marks writes made by this server as `self` and everything else as `external`, which separates assistant actions from Home app, Siri and automation activity.
 - **Noise control.** Chatty characteristics such as power draw are throttled per characteristic, with the interval configurable.
 - **Coverage is honest.** Events arrive only while the app runs. The recorder logs its own start and stop times, and query results state any gap inside the requested range.
-- **Push delivery.** Polling `get_events` is the baseline because it works in every MCP client. MCP resource subscriptions are added as an optional second path, and MCPPost is extended from four event types to any, with filters.
+- **Push delivery.** Polling `get_events` is the baseline because it works in every MCP client. MCP resource subscriptions are added as an optional second path. MCPPost was removed with the interface on 6 December 2026.
 - **Compatibility.** `subscribe_events`, `get_pending_events`, `list_motion_sensors` and `get_motion_state` stay as thin wrappers over the recorder.
 
 **Done when** toggling a light in the Home app appears in `get_events` within seconds tagged `external`; the same change through a tool is tagged `self`; history survives an app restart; and a query spanning a period when the app was closed reports the gap.
@@ -391,8 +384,10 @@ Decisions to make before step 0:
 - [x] Fork name: AppleHomeMCP, bundle identifier `com.swiftj.AppleHomeMCP`. Still open: whether the repository is public from the start
 - [x] Signing route: A. The free Personal Team build was granted HomeKit on 6 December 2026
 - [x] Govee and Scrypted plugins removed
-- [x] Secure control is wanted, gated and off by default as in item 9
-- [ ] Event retention period and whether MCPPost stays
+- [x] Secure control is wanted. First gated in the app; revised on 6 December 2026 to a separate tool, with permissions left to the MCP client (item 9)
+- [x] No interface: a pure MCP server, to be installed as a Claude Desktop extension. The settings window, menu bar item and MCPPost are removed
+- [ ] Event retention period
+- [ ] Packaging as a Claude Desktop extension, and the signing that needs (a free Personal Team profile expires after 7 days)
 - [ ] Whether to offer the finished work back to upstream as pull requests
 
 ## Findings from groundwork

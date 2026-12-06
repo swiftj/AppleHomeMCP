@@ -192,15 +192,6 @@ class MotionSensorManager: NSObject, HMAccessoryDelegate {
 
         log("Motion: \(accessory.name) -> \(detected ? "DETECTED" : "cleared")")
 
-        // Post to MCPPost endpoint
-        MCPPostManager.shared.postMotionEvent(
-            sensorName: accessory.name,
-            sensorId: accessory.uniqueIdentifier.uuidString,
-            room: accessory.room?.name ?? "Unknown",
-            home: home?.name ?? "Unknown",
-            eventType: eventType,
-            detected: detected
-        )
     }
 
     private func findMotionSensor(name: String) -> (HMAccessory, HMHome)? {

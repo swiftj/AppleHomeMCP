@@ -43,10 +43,6 @@ class HomeKitManager: NSObject, HMHomeManagerDelegate {
             callback()
         }
         readyCallbacks.removeAll()
-
-        DispatchQueue.main.async {
-            NotificationCenter.default.post(name: .homeKitUpdated, object: nil)
-        }
     }
 
     // MARK: - Tool Implementations
@@ -171,14 +167,6 @@ class HomeKitManager: NSObject, HMHomeManagerDelegate {
             } else {
                 completion(["error": "Invalid color (need hue, saturation)", "success": false])
             }
-        case "lock":
-            setLock(service, locked: true, completion: completion)
-        case "unlock":
-            setLock(service, locked: false, completion: completion)
-        case "open":
-            setDoor(service, open: true, completion: completion)
-        case "close":
-            setDoor(service, open: false, completion: completion)
         default:
             completion(["error": "Unknown action: \(action)", "success": false])
         }
@@ -326,34 +314,6 @@ class HomeKitManager: NSObject, HMHomeManagerDelegate {
                 completion(["success": true, "hue": hue, "saturation": saturation])
             } else {
                 completion(["error": errors.joined(separator: ", "), "success": false])
-            }
-        }
-    }
-
-    private func setLock(_ service: HMService, locked: Bool, completion: @escaping ([String: Any]) -> Void) {
-        guard let char = service.characteristics.first(where: { $0.characteristicType == "00000020-0000-1000-8000-0026BB765291" }) else {
-            completion(["error": "No lock characteristic", "success": false])
-            return
-        }
-        char.writeValue(locked ? 1 : 0) { error in
-            if let error = error {
-                completion(["error": error.localizedDescription, "success": false])
-            } else {
-                completion(["success": true, "action": locked ? "locked" : "unlocked"])
-            }
-        }
-    }
-
-    private func setDoor(_ service: HMService, open: Bool, completion: @escaping ([String: Any]) -> Void) {
-        guard let char = service.characteristics.first(where: { $0.characteristicType == HMCharacteristicTypeTargetDoorState }) else {
-            completion(["error": "No door characteristic", "success": false])
-            return
-        }
-        char.writeValue(open ? 0 : 1) { error in
-            if let error = error {
-                completion(["error": error.localizedDescription, "success": false])
-            } else {
-                completion(["success": true, "action": open ? "opened" : "closed"])
             }
         }
     }

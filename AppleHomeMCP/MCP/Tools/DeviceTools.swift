@@ -101,33 +101,50 @@ enum DeviceTools {
 
     static let controlDevice = MCPTool(
         name: "control_device",
-        description: "Control a HomeKit device. Address it by id, or by name with optional room and home. Actions: on, off, toggle, brightness (0-100), color ({hue, saturation}), lock, unlock, open, close.",
+        description: "Control a HomeKit device. Address it by id, or by name with optional room and home. Actions: on, off, toggle, brightness (0-100), color ({hue, saturation}). Locks, garage doors, doors and security systems need control_secure_device.",
         inputSchema: [
             "type": "object",
             "properties": deviceProperties.merging([
-                "action": ["type": "string", "description": "Action: on, off, toggle, brightness, color, lock, unlock, open, close"],
+                "action": ["type": "string", "description": "Action: on, off, toggle, brightness, color"],
                 "value": ["description": "Value for the action"]
             ]) { current, _ in current },
             "required": ["action"]
         ],
-        // Becomes Control once locks and garage doors move behind the safety gate (roadmap item 9).
-        riskTier: .secure
+        riskTier: .control
     ) { arguments in
         let action = arguments["action"] as? String ?? ""
         let value = arguments["value"]
-        let outcome: Result<[String: Any], Error> = await onMainQueue { done in
-            do {
-                let (accessory, service) = try resolve(arguments)
-                homeKit.controlDevice(accessory: accessory, service: service, action: action, value: value) { done(.success($0)) }
-            } catch {
-                done(.failure(error))
+        let result = try await ToolSupport.audited(tool: "control_device", arguments: arguments, characteristic: action) {
+            if SecureControl.actionNames.contains(action.lowercased()) {
+                throw secureRefusal("'\(action)' is an action for locks, garage doors, doors and security systems")
             }
-        }
-        let result = try outcome.get()
-        guard result["success"] as? Bool == true else {
-            throw MCPToolError(result["error"] as? String ?? "Control failed", extra: ["action": action])
+            let (accessory, service) = try resolve(arguments)
+            if HAPCatalogue.secureServiceUUIDs.contains(HAPUUID.normalize(service.serviceType)) {
+                throw secureRefusal("'\(accessory.name)' is a lock, garage door, door or security system")
+            }
+            let outcome: [String: Any] = await withCheckedContinuation { continuation in
+                homeKit.controlDevice(accessory: accessory, service: service, action: action, value: value) {
+                    continuation.resume(returning: $0)
+                }
+            }
+            guard outcome["success"] as? Bool == true else {
+                // Not an MCPToolError, so the change log records it as attempted and failed.
+                throw NSError(domain: "AppleHomeMCP", code: 1, userInfo: [
+                    NSLocalizedDescriptionKey: outcome["error"] as? String ?? "Control failed"])
+            }
+            var result = outcome
+            result["id"] = accessory.uniqueIdentifier.uuidString
+            result["device"] = accessory.name
+            result["service"] = service.name
+            result["requested"] = value
+            return result
         }
         return ["success": true, "action": action, "newState": result, "error": NSNull()]
+    }
+
+    private static func secureRefusal(_ reason: String) -> MCPToolError {
+        MCPToolError("\(reason). Use \(SecureControl.toolName).",
+                     extra: ["riskTier": RiskTier.secure.rawValue, "useTool": SecureControl.toolName])
     }
 
     /// HomeKitManager reports failures as a dictionary with an `error` key; turn those into thrown errors.

@@ -21,29 +21,6 @@ enum CharacteristicTools {
         "description": "Service id, name or type (such as Lightbulb), when the accessory has the characteristic on more than one service"
     ]
 
-    @MainActor
-    private static func resolve(_ arguments: [String: Any]) throws -> ResolvedDevice {
-        // `service` is matched against every service here, not only the controllable ones.
-        var addressing = arguments
-        addressing.removeValue(forKey: "service")
-        return try HomeKitManager.shared.deviceResolver().resolve(DeviceSelector(arguments: addressing))
-    }
-
-    /// Runs `body` on the main actor and turns core errors into tool errors.
-    private static func perform<T>(_ body: @MainActor () async throws -> T) async throws -> T {
-        do {
-            return try await body()
-        } catch let error as AddressingError {
-            throw MCPToolError(error.message, extra: error.fields)
-        } catch let error as CharacteristicError {
-            throw MCPToolError(error.message, extra: error.fields)
-        } catch let error as MCPToolError {
-            throw error
-        } catch {
-            throw MCPToolError(error.localizedDescription)
-        }
-    }
-
     static let getAccessory = MCPTool(
         name: "get_accessory",
         description: "One accessory in full: every service and characteristic with its value read from the device, format, unit, range, step, valid values and whether it is readable, writable and notifying, plus manufacturer, model and firmware. Address it by id, or by name with optional room and home. Values that could not be read are the cached ones, marked cached.",
@@ -51,7 +28,7 @@ enum CharacteristicTools {
         riskTier: .read,
         timeout: 20
     ) { arguments in
-        let described = try await perform { await CharacteristicAccess.describeFresh(try resolve(arguments)) }
+        let described = try await ToolSupport.perform { await CharacteristicAccess.describeFresh(try ToolSupport.resolve(arguments)) }
         log("  -> Described '\(described["name"] as? String ?? "")'")
         return described
     }
@@ -77,8 +54,8 @@ enum CharacteristicTools {
             throw MCPToolError("Pass 'characteristic' or 'characteristics'. get_accessory lists what a device has.")
         }
         let service = arguments["service"] as? String
-        return try await perform {
-            let device = try resolve(arguments)
+        return try await ToolSupport.perform {
+            let device = try ToolSupport.resolve(arguments)
             let results = await CharacteristicAccess.read(queries, on: device, service: service)
             return ["device": device.accessory.name, "id": device.accessory.id,
                     "reachable": device.accessory.isReachable, "characteristics": results]
@@ -87,7 +64,7 @@ enum CharacteristicTools {
 
     static let writeCharacteristic = MCPTool(
         name: "write_characteristic",
-        description: "Write one characteristic after validating the value against the device's own format, range, step and valid values; returns the previous, requested and read-back values. Booleans accept true, 1 or \"on\"; enums accept their label. Locks, garage doors, doors and security systems are refused.",
+        description: "Write one characteristic after validating the value against the device's own format, range, step and valid values; returns the previous, requested and read-back values. Booleans accept true, 1 or \"on\"; enums accept their label. Locks, garage doors, doors and security systems are refused: use control_secure_device for those.",
         inputSchema: [
             "type": "object",
             "properties": deviceProperties.merging([
@@ -105,8 +82,8 @@ enum CharacteristicTools {
         }
         let value = arguments["value"]
         let service = arguments["service"] as? String
-        let result = try await perform {
-            try await CharacteristicAccess.write(characteristic, value: value, on: try resolve(arguments), service: service)
+        let result = try await ToolSupport.audited(tool: "write_characteristic", arguments: arguments, characteristic: characteristic) {
+            try await CharacteristicAccess.write(characteristic, value: value, on: try ToolSupport.resolve(arguments), service: service)
         }
         log("  -> Wrote \(characteristic) on '\(result["device"] as? String ?? "")'")
         return result

@@ -226,15 +226,17 @@ enum CharacteristicAccess {
     /// Validates and writes one characteristic, then reads it back.
     ///
     /// Refuses before touching the device when the characteristic is not writable, the
-    /// accessory is unreachable, the value fails validation, or the write is Secure tier:
-    /// lock, garage door, door and alarm writes never go through this path.
-    static func write(_ query: String, value input: Any?, on device: ResolvedDevice, service: String? = nil) async throws -> [String: Any] {
+    /// accessory is unreachable, the value fails validation, or the write is Secure tier
+    /// (lock, garage door, door, alarm). Only `SecureControl` passes `allowSecure`, so those
+    /// writes stay behind their own tool.
+    static func write(_ query: String, value input: Any?, on device: ResolvedDevice, service: String? = nil,
+                      allowSecure: Bool = false) async throws -> [String: Any] {
         let located = try locate(query, on: device, service: service)
         let characteristic = located.characteristic
         let name = located.name
 
         guard characteristic.properties.writable else { throw CharacteristicError.notWritable(name: name) }
-        guard located.writeTier < .secure else {
+        guard allowSecure || located.writeTier < .secure else {
             throw CharacteristicError.secure(name: name, service: located.serviceName)
         }
         guard let kind = located.kind else {
@@ -256,6 +258,7 @@ enum CharacteristicAccess {
         var result: [String: Any] = [
             "success": true,
             "device": device.accessory.name,
+            "id": device.accessory.id,
             "characteristic": name,
             "service": located.service.name,
             "serviceId": located.service.id,

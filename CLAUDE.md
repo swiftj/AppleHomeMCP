@@ -13,18 +13,18 @@ Native macOS HomeKit integration for AI assistants via the Model Context Protoco
 ## Architecture
 
 - Mac Catalyst app (runs on macOS), sources under `AppleHomeMCP/`
-- MCP server speaks JSON-RPC over stdin/stdout; the settings window and menu bar item run in the same process
+- MCP server speaks JSON-RPC over stdin/stdout. There is no interface: no window, menu bar item or Dock icon. The process exits when stdin closes
+- It is still a UIKit app. HomeKit refuses device reads and writes ("Missing entitlement for API") unless the app is in the foreground state, so `App/HeadlessWindow.swift` keeps one transparent, click-through window. Do not order that window out, destroy its scene session or replace `UIApplicationMain` with a plain run loop; `scripts/smoke.py` checks a fresh read for this reason
 - The server starts only after HomeKit has delivered its homes
 
 | Folder | Contents |
 | --- | --- |
-| `App/` | `AppDelegate`, `SceneDelegate`, `LaunchResponsibility` |
+| `App/` | `AppDelegate`, `HeadlessWindow`, `LaunchResponsibility` |
 | `Core/` | HomeKit-free logic, unit-tested with `swift test`: `MCP`, `Addressing`, `Catalogue`, `Characteristics`, and (not yet wired to tools) `Safety`, `Scenes`, `Batch`, `Climate`, `Recorder` |
 | `MCP/` | `MCPServer` (stdio loop) and `Tools/` (tool definitions) |
 | `HomeKit/` | `HomeKitManager`, `HomeKitAdapters`, `CameraManager`, `DeviceSummary` |
-| `Events/` | `MotionSensorManager`, `ContactSensorManager`, `MCPPostManager` |
-| `UI/` | View controllers, sidebar, `MenuBarManager`, `AppKitBridge` |
-| `Support/` | `ActivityLog`, `SettingsManager` |
+| `Events/` | `MotionSensorManager`, `ContactSensorManager` |
+| `Support/` | `ActivityLog` (the `log` function, to stderr) |
 
 `main.swift` holds only launch handling and the `UIApplicationMain` call. The project uses a folder-synchronized group: new files under `AppleHomeMCP/` join the target automatically.
 
@@ -34,13 +34,17 @@ Tools are `MCPTool` values registered in `MCPServer.makeRegistry()` and defined 
 
 Device tools resolve their target with `DeviceSelector` and `DeviceResolver` (`Core/Addressing`) through the adapters in `HomeKit/HomeKitAdapters.swift`. Service and characteristic names, enum labels and write risk tiers come from `HAPCatalogue` (`Core/Catalogue`).
 
-Generic characteristic access (`get_accessory`, `read_characteristic`, `write_characteristic`) lives in `CharacteristicAccess` (`Core/Characteristics`): describe, locate, validate, read with cached fallback, write with read-back. It refuses Secure-tier writes; keep it that way until the safety gate (roadmap item 9) routes them. Later control tools should write through it rather than calling HomeKit directly.
+Generic characteristic access (`get_accessory`, `read_characteristic`, `write_characteristic`) lives in `CharacteristicAccess` (`Core/Characteristics`): describe, locate, validate, read with cached fallback, write with read-back. It refuses Secure-tier writes unless `SecureControl` asks. Later control tools should write through it rather than calling HomeKit directly.
 
-`Core/Safety` (settings, policy, rate limiter, change log), `Core/Scenes`, `Core/Batch`, `Core/Climate` and `Core/Recorder` (SQLite event store) hold tested logic for roadmap items 9, 1, 7, 4 and 10. None of it is registered as a tool or backed by a HomeKit adapter yet; each refuses Secure-tier targets on its own, with no flag to override.
+`Core/Scenes`, `Core/Batch`, `Core/Climate` and `Core/Recorder` (SQLite event store) hold tested logic for roadmap items 1, 7, 4 and 10. None of it is registered as a tool or backed by a HomeKit adapter yet; each refuses Secure-tier targets on its own, with no flag to override.
 
-## MCPPost
+## Safety
 
-Broadcasts motion, occupancy, doorbell and contact events to an HTTP endpoint configured in the MCPPost tab. Payload format is in the README.
+Permission to call a tool belongs to the MCP client (Claude Desktop's per-tool settings); the server has no allowlist, mode or settings of its own. What the server does:
+
+- Locks, garage doors, doors and security systems are operated only by `control_secure_device` (`SecureControl` in `Core/Safety`), which takes a device id. Every other write path refuses those targets and names that tool. Keep it that way when adding tools: write through `CharacteristicAccess.write` and never pass `allowSecure` outside `SecureControl`.
+- `tools/list` carries annotations derived from each tool's risk tier (`RiskTier.annotations`).
+- Write tools run inside `ToolSupport.audited`, which applies the write rate limit (60 per minute, `APPLEHOMEMCP_WRITES_PER_MINUTE`) and appends to the change log at `~/Library/Application Support/AppleHomeMCP/changes.jsonl`, read by `get_change_log`.
 
 ## Building and testing
 
@@ -63,9 +67,7 @@ scripts/smoke.py
 - The development team ID lives in `Config/Local.xcconfig`, which is git-ignored and included by `Config/Signing.xcconfig` (the target's base configuration). Never write `DEVELOPMENT_TEAM` into `project.pbxproj`; if Xcode's Signing tab has put it there, move it back to `Local.xcconfig` before committing.
 - Signing currently uses a free Personal Team, whose profiles expire after 7 days; rebuild when the app stops launching.
 
-Known upstream bug, deliberately not fixed yet: `HomeKitManager.setLock` writes to the wrong characteristic UUID (0x20, Manufacturer; LockTargetState is 0x1E), so `lock`/`unlock` fail. Fix it together with the safety gate (roadmap item 9), not before.
-
-Three compiler warnings predate the fork: `NSLock` use in an async context in `CameraManager.swift`, and an unmutated `var` in `SetupViewController.swift`.
+Two compiler warnings predate the fork: `NSLock` use in an async context in `CameraManager.swift`.
 
 ## Key Files
 

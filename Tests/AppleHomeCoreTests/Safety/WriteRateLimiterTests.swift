@@ -44,7 +44,6 @@ final class WriteRateLimiterTests: XCTestCase {
         XCTAssertEqual(refusal.fields["retryAfterSeconds"] as? Int, 60)
         XCTAssertTrue(refusal.message.contains("limit of 3 writes per 60 seconds"), refusal.message)
         XCTAssertTrue(refusal.message.contains("Try again in 60 seconds"), refusal.message)
-        XCTAssertTrue(refusal.message.contains("only in the AppleHomeMCP app"), refusal.message)
         XCTAssertTrue(JSONSerialization.isValidJSONObject(refusal.fields))
     }
 
