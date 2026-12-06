@@ -1,140 +1,56 @@
-# HomeMCPBridge
+# AppleHomeMCP
 
-Native macOS HomeKit integration for AI assistants via the Model Context Protocol (MCP).
+Native macOS HomeKit integration for AI assistants via the Model Context Protocol (MCP). Fork of coalsi/HomeMCPBridge, HomeKit-only (the Govee and Scrypted plugins were removed). The plan for the fork is in `ROADMAP.md`.
 
 ## Important Notes
 
-**This is an MCP-only interface.** HomeMCPBridge exposes HomeKit data and controls as MCP tools - it does NOT contain automation logic. The AI (Jarvis, Claude, etc.) handles all decision-making.
+**This is an MCP-only interface.** The app exposes HomeKit data and controls as MCP tools. It does NOT contain automation logic; the AI client handles all decision-making.
+
+**Do not call tools that write to real devices while testing.** Ask the user to test by hand.
+
+**Do not change signing settings, the bundle identifier or entitlements without asking.**
 
 ## Architecture
 
-- Single Swift file: `HomeMCPBridge/main.swift`
-- Mac Catalyst app (runs on macOS)
-- MCP server communicates via stdin/stdout
-- Plugin system for third-party integrations (Govee, Scrypted, etc.)
+- Mac Catalyst app (runs on macOS), sources under `AppleHomeMCP/`
+- MCP server speaks JSON-RPC over stdin/stdout; the settings window and menu bar item run in the same process
+- The server starts only after HomeKit has delivered its homes
+
+| Folder | Contents |
+| --- | --- |
+| `App/` | `AppDelegate`, `SceneDelegate` |
+| `MCP/` | `MCPServer`: tool list and dispatch |
+| `HomeKit/` | `HomeKitManager`, `CameraManager`, `DeviceSummary` |
+| `Events/` | `MotionSensorManager`, `ContactSensorManager`, `MCPPostManager` |
+| `UI/` | View controllers, sidebar, `MenuBarManager`, `AppKitBridge` |
+| `Support/` | `ActivityLog`, `SettingsManager` |
+
+`main.swift` holds only the `UIApplicationMain` call. The project uses a folder-synchronized group: new files under `AppleHomeMCP/` join the target automatically, and `Info.plist` and the entitlements file are excluded from it in `project.pbxproj`.
 
 ## MCP Tools
 
-### Device Control
-- `list_devices` - List all devices from HomeKit and plugins
-- `get_device_state` - Get current state of a device
-- `control_device` - Control a device (on/off, brightness, color, etc.)
-- `list_rooms` - List all rooms
-- `list_homes` - List all homes
+- `list_devices`, `get_device_state`, `control_device`, `list_rooms`, `list_homes`
+- `list_cameras`, `capture_snapshot`
+- `list_motion_sensors`, `get_motion_state`, `subscribe_events`, `get_pending_events`
 
-### Cameras
-- `list_cameras` - List all HomeKit cameras
-- `capture_snapshot` - Capture image from camera (returns base64)
+## MCPPost
 
-### Motion & Events
-- `list_motion_sensors` - List motion sensors, occupancy sensors, doorbells
-- `get_motion_state` - Get current motion detection state
-- `subscribe_events` - Enable motion and contact event buffering
-- `get_pending_events` - Poll for buffered motion/doorbell/contact events
-
-## MCPPost (Event Broadcasting)
-
-HomeMCPBridge includes an MCPPost feature that broadcasts real-time sensor events to a custom HTTP endpoint. This enables AI systems like Jarvis to receive push notifications when motion is detected, doors open/close, doorbells ring, etc.
-
-### Configuration
-1. Open HomeMCPBridge app
-2. Go to the **MCPPost** tab
-3. Enter your endpoint URL (e.g., `http://localhost:8000/api/events`)
-4. Enable event broadcasting with the toggle
-5. Click "Test Endpoint" to verify connectivity
-
-### Supported Events
-- **Motion sensors** - Motion detected/cleared
-- **Occupancy sensors** - Room occupancy changes
-- **Doorbells** - Doorbell ring events
-- **Contact sensors** - Door/window open/close
-
-### Event Payload Format
-```json
-{
-  "event_id": "uuid",
-  "event_type": "motion|occupancy|doorbell|contact",
-  "source": "HomeKit",
-  "timestamp": "2024-01-18T21:00:00Z",
-  "sensor": {
-    "name": "Front Door Motion",
-    "id": "sensor-uuid",
-    "room": "Hallway",
-    "home": "Home"
-  },
-  "data": {
-    "detected": true,      // for motion/occupancy
-    "state": "open",       // for contact sensors
-    "isOpen": true         // for contact sensors
-  }
-}
-```
-
-### Integration with Jarvis
-When MCPPost is configured, your AI system receives real-time events and can:
-- Use MCP tools to capture camera snapshots when motion is detected
-- Turn on lights in response to occupancy
-- Send alerts when doors open unexpectedly
-- React to doorbell rings with camera views
-
-### Scrypted NVR (via MQTT)
-- `scrypted_list_cameras` - List all Scrypted cameras with capabilities
-- `scrypted_capture_snapshot` - Capture snapshot from Scrypted camera (by ID or name)
-- `scrypted_get_camera_state` - Get camera state including motion detection
+Broadcasts motion, occupancy, doorbell and contact events to an HTTP endpoint configured in the MCPPost tab. Payload format is in the README.
 
 ## Building
 
-1. Open `HomeMCPBridge.xcodeproj` in Xcode
-2. Select "My Mac (Mac Catalyst)" as target
-3. Build and run (Cmd+R)
-
-## Configuration
-
-Add to MCP config (`.mcp.json` or Claude Desktop config):
-```json
-{
-  "mcpServers": {
-    "homekit": {
-      "command": "/Applications/HomeMCPBridge.app/Contents/MacOS/HomeMCPBridge",
-      "args": []
-    }
-  }
-}
+```bash
+xcodebuild -scheme AppleHomeMCP -destination 'platform=macOS,variant=Mac Catalyst' CODE_SIGNING_ALLOWED=NO build
 ```
 
-## Plugins
+This checks compilation only. An unsigned build aborts at launch on its first HomeKit call (TCC), so running the app, including a stdio smoke test, needs a build signed with a profile that carries the HomeKit entitlement. Build and run from Xcode with "My Mac (Mac Catalyst)" for that.
 
-### Govee
-Configure with `configure_plugin` tool:
-- `apiKey` - Govee API key (get from Govee app)
-
-### Scrypted NVR
-Configure in the Settings tab under "Scrypted MQTT":
-- `host` - Scrypted MQTT broker host (e.g., `mac-mini.local`)
-- `port` - MQTT port (default: 1883)
-- `username` - Optional MQTT username
-- `password` - Optional MQTT password
-
-Also configure with `configure_plugin` tool for snapshot capability:
-- `host` - Scrypted server URL (e.g., `https://mac-mini.local:10443`)
-- `username` - Scrypted admin username
-- `password` - Scrypted admin password
-
-The Scrypted plugin supports:
-- Automatic camera discovery via MQTT (no per-camera setup needed)
-- Real-time motion detection events via MQTT
-- Capturing snapshots from any discovered camera
-- Accepts self-signed SSL certificates (common for local Scrypted installs)
-
-**Scrypted MQTT Setup:**
-1. Install the `@scrypted/mqtt` plugin in Scrypted
-2. Enable the built-in MQTT Broker in the MQTT plugin settings
-3. Enable MQTT on each camera you want to discover
-4. Configure Scrypted MQTT in the HomeMCPBridge Settings tab
-5. Cameras are automatically discovered - no manual configuration needed!
+Three compiler warnings predate the fork: `NSLock` use in an async context in `CameraManager.swift`, and an unmutated `var` in `SetupViewController.swift`.
 
 ## Key Files
 
-- `HomeMCPBridge/main.swift` - All application code (single file)
-- `HomeMCPBridge/HomeMCPBridge.entitlements` - HomeKit and Keychain entitlements
-- `HomeMCPBridge/Info.plist` - App configuration
+- `AppleHomeMCP/MCP/MCPServer.swift` - tool definitions and dispatch
+- `AppleHomeMCP/HomeKit/HomeKitManager.swift` - device listing, state and control
+- `AppleHomeMCP/AppleHomeMCP.entitlements` - HomeKit entitlement
+- `AppleHomeMCP/Info.plist` - app configuration
+- `ROADMAP.md` - scope and build order for the fork

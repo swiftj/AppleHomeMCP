@@ -1,0 +1,430 @@
+# HomeMCPBridge fork: extension scope
+
+Dec 6, 2026 · @John Swift
+
+## Summary
+
+The fork takes HomeMCPBridge from 14 tools covering lights, switches, locks and cameras to full Apple Home coverage: scenes, TVs, automations, climate, every remaining device type, batch control, housekeeping, a safety gate and a real event log. Scope is based on the upstream source at its 15 October 2026 commit ([repository](https://github.com/coalsi/HomeMCPBridge)).
+
+Build order differs from the order the gaps were listed in. The generic characteristic tool (item 6) and the safety gate (item 9) go first, because scenes, TVs, climate and batch control all sit on top of them, and a generic write tool must not ship without the lock and garage guard.
+
+| Order | Work | Size | Depends on |
+| --- | --- | --- | --- |
+| 0 | Groundwork: split the source, tool registry, device addressing, tests | M | none |
+| 1 | Item 6: generic characteristic read/write | M | Groundwork |
+| 2 | Item 9: safety gate | M | Item 6 |
+| 3 | Item 1: scenes | M | Items 6, 9 |
+| 4 | Item 2: TVs and media | M | Item 6 |
+| 5 | Item 7: batch control | S | Item 6, 9 |
+| 6 | Item 4: thermostats and climate | S | Item 6 |
+| 7 | Item 5: more device types | M | Item 6, 9 |
+| 8 | Item 10: event delivery and history | L | Groundwork |
+| 9 | Item 3: automations | L | Items 1, 9 |
+| 10 | Item 8: housekeeping | S | Groundwork |
+
+Size is relative: S is one focused Claude Code session, M is two or three, L is four or more plus manual testing against real devices. Steps 0 to 4 deliver the two gaps that matter most day to day, scenes and TVs.
+
+## Signing constraint
+
+A self-built copy of this app can reach HomeKit only if it is signed with a provisioning profile that carries the HomeKit entitlement. macOS checks for the entitlement at launch and refuses HomeKit calls without it; an app signed by hand launches but every HomeKit API fails ([Apple Developer Forums](https://developer.apple.com/forums/thread/849288)). Packaging as a Claude Desktop extension does not change this, because the extension would still launch the same app.
+
+Without Apple Developer Program membership there are three routes.
+
+| Route | Cost | What it delivers | Catch |
+| --- | --- | --- | --- |
+| A. Free Personal Team in Xcode | Free | The fork as scoped, if Xcode accepts the HomeKit capability for a Mac target | Unconfirmed, and Apple engineers imply Personal Teams are restricted on the Mac. Free profiles [expire after 7 days](https://developer.apple.com/support/compare-memberships/), so the app needs rebuilding weekly |
+| B. Apple Developer Program | Paid annual membership | The fork exactly as scoped in this document | Cost only |
+| C. Wrapper extension over HomeClaw | Free | A Node-based Claude Desktop extension that calls `homeclaw-cli`. No Apple signing is needed because [HomeClaw](https://github.com/omarshahine/HomeClaw), installed from the Mac App Store, holds the entitlement | Limited to what HomeClaw's CLI exposes; depends on a third-party app |
+
+Route A is tested in a few minutes: open the unmodified upstream project in Xcode, sign in with an Apple ID, choose the Personal Team and build. Xcode either produces a profile or reports that the team does not support HomeKit.
+
+Route C changes the scope. HomeClaw already provides scenes (list, inspect, run, edit), automations, thermostat control, locks, zones, groups and a queryable event log. What remains to build in the wrapper is smaller:
+
+| Item | Under route C |
+| --- | --- |
+| 1 Scenes | Covered by HomeClaw; add the diagnostic view that compares each action's target with the current value |
+| 2 TVs | Build: HomeClaw has no TV tools, only raw writes to a bridged TV's `active` characteristic by service type |
+| 3 Automations | Covered |
+| 4 Climate | Covered for thermostats |
+| 5 More device types | Partly covered; check each type against HomeClaw's writable characteristics |
+| 6 Generic read/write | Partly covered: named characteristics only, no vendor-specific ones |
+| 7 Batch control | Build |
+| 8 Housekeeping | Zones and groups covered; check renames and room moves |
+| 9 Safety gate | Build, in the wrapper |
+| 10 Events | Covered by HomeClaw's local event log |
+
+The groundwork, setup and kickoff sections below describe routes A and B. Under route C they are replaced by a small Node project packaged as an `.mcpb` bundle.
+
+## Codebase today
+
+The whole app is one file, `HomeMCPBridge/main.swift`, at 6,628 lines. It is a Mac Catalyst app that speaks MCP over stdin and stdout, with a settings window and menu bar item in the same process.
+
+| Area | Lines | What it does | What the fork changes |
+| --- | --- | --- | --- |
+| `HomeKitManager` | 414–793 | Lists homes, rooms and accessories; reads state; writes power, brightness, colour, lock and door | Most new HomeKit code lands here or beside it |
+| Plugin system (`DevicePlugin`, Govee, Scrypted, MQTT) | 73–411, 795–2180 | Merges third-party devices with HomeKit ones | Left alone |
+| Camera, motion and contact managers | 2185–2990 | Snapshots; buffers motion, occupancy, doorbell and contact events | Replaced by one event recorder (item 10) |
+| `MCPServer` | 2993–3542 | Tool list as a literal array, one large `switch` for dispatch | Replaced by a tool registry (groundwork) |
+| UIKit and menu bar | 3546–6628 | Settings, plugin config, device list, log view | Gains a safety settings pane (item 9) |
+
+Limits in the current code that shape the work:
+
+- **Devices are matched by name only.** `findAccessory` takes the first accessory whose lowercased name matches, across all homes. Two devices with the same name in different rooms cannot be told apart.
+- **Only the first matching service is used.** An accessory with several services, such as a fan with a light, exposes one of them.
+- **Six service types are controllable:** lightbulb, switch, outlet, fan, garage door and lock. Everything else returns "No controllable service".
+- **Request ids are read as integers.** `message["id"] as? Int` drops string ids, which the JSON-RPC spec allows.
+- **Tool calls block on a semaphore** with a 15-second timeout, and errors come back as normal results with an `error` key instead of MCP's `isError` flag.
+- **The server advertises protocol version `2024-11-05`** and the tools capability only.
+- **The event buffer holds 100 entries** and covers four event types.
+- **Docs and code disagree.** Error strings and `CLAUDE.md` refer to a `configure_plugin` tool, and the README lists `scrypted_set_webhook_token`; neither exists in the tool list.
+- **There are no tests** and no shared Xcode scheme in the repository.
+
+## Fork and build setup
+
+The fork builds on the Mac with Xcode and runs from `/Applications`, where Claude Desktop and Claude Code launch its binary directly. Upstream requires macOS 14 or later and is MIT licensed, so a public fork is permitted with the licence file kept.
+
+1. Fork `coalsi/HomeMCPBridge` on GitHub and clone the fork locally.
+2. In the Xcode project, replace the upstream development team with your own and set a new bundle identifier. The project currently signs as `com.homemcp.bridge` under the upstream team.
+3. Fix the keychain access group in `HomeMCPBridge.entitlements`. It names `com.coalsi.HomeMCPBridge`, which does not match the bundle identifier.
+4. Add a shared scheme so the app builds from the command line, then confirm this works: `xcodebuild -scheme HomeMCPBridge -destination 'platform=macOS,variant=Mac Catalyst' build`.
+5. Launch the built app once from Finder and approve the HomeKit permission prompt. A process started by an MCP client cannot show that prompt.
+6. Register the fork under its own server name, for example `homekit-dev`, pointing at the built binary. Keep it separate from any installed upstream copy while developing.
+
+Points to settle before starting:
+
+- **Apple Developer account.** The app needs the HomeKit entitlement, which requires a provisioning profile. See the signing constraint section: this needs paid membership or a successful Personal Team test.
+- **Which Mac hosts it.** HomeKit access comes from the iCloud account signed in on that Mac, and the app must be running for tools to work.
+- **Test devices.** Apple's HomeKit Accessory Simulator, in Additional Tools for Xcode, provides device types you do not own, such as locks, blinds and security systems.
+
+## Groundwork (step 0)
+
+Groundwork changes no behaviour: the existing 14 tools return the same results afterwards, and every later item becomes a new file instead of another edit to a 6,600-line one.
+
+- **Split the source.** Move `main.swift` into folders: `MCP/` (server, registry, JSON-RPC), `HomeKit/` (manager, one file per domain), `Plugins/`, `Events/`, `UI/`. No logic changes in this commit.
+- **Tool registry.** Each tool becomes a value with a name, description, JSON schema, risk tier and async handler. The server builds `tools/list` from the registry and dispatches by lookup, replacing the literal array and the `switch`.
+- **JSON-RPC fixes.** Accept string and integer request ids. Return failures with `isError: true`. Replace the semaphore pattern with async handlers and a per-tool timeout.
+- **Device addressing.** Every tool that takes a device accepts `id` (the accessory UUID) or `name` with optional `room` and `home`. A name that matches more than one accessory returns the candidates instead of picking the first.
+- **Service addressing.** Multi-service accessories expose each service with its own id, so a fan with a light is two controllable things.
+- **Characteristic catalogue.** One table mapping characteristic and service UUIDs to readable names, formats and enum labels, including the Television, Input Source and Television Speaker types that HomeKit's public constants do not name.
+- **HomeKit behind protocols.** Wrap accessory, service and characteristic access in small protocols so handlers can be unit-tested with fakes; HomeKit's own classes cannot be created in tests.
+- **Tests.** An XCTest target for the registry, schema validation, addressing and the safety gate, plus a script that pipes `initialize`, `tools/list` and one call through the built binary.
+- **Docs.** Rewrite `CLAUDE.md` and the README tool list from the registry so they stop drifting, and remove references to tools that do not exist.
+
+Done when the smoke script passes, the 14 original tools behave as before against the real home, and `xcodebuild test` runs green.
+
+## Item 1: Scenes
+
+Scenes become readable, runnable and editable, with a diagnostic view that explains why a scene did not do what was expected. The current code has no scene support at all.
+
+| Tool | Purpose | Risk tier |
+| --- | --- | --- |
+| `list_scenes` | Every scene per home: id, name, built-in or user, action count, last run time | Read |
+| `get_scene` | Each action in a scene: accessory, room, characteristic, target value, plus the current value and reachability | Read |
+| `run_scene` | Execute a scene, then read back each target and report which actions took effect | Control, or Secure if it touches a lock, garage door or alarm |
+| `create_scene` | New scene from a list of device and value pairs | Configure |
+| `update_scene` | Rename; add, change or remove individual actions | Configure |
+| `delete_scene` | Remove a user scene | Configure |
+
+**HomeKit APIs.** `HMHome.actionSets`, `HMActionSet.actions` holding `HMCharacteristicWriteAction`, `executeActionSet`, `addActionSet(withName:)`, `addAction`, `removeAction`, `updateName`, `removeActionSet`.
+
+**Design notes**
+
+- `get_scene` is the diagnostic tool. For each action it flags an unreachable accessory, a value already at target, and a mismatch between what HomeKit believes and what was asked. A scene missing an expected device is visible at a glance.
+- `run_scene` waits briefly, then re-reads each characteristic. HomeKit reports one error for the whole set, so per-action results come from the read-back.
+- Built-in scenes cannot be deleted; the tool refuses with that reason.
+- Scenes created in the Home app can contain actions that are not characteristic writes, such as media playback. Report these as opaque actions and never drop them during an edit.
+
+**Done when**
+
+- `list_scenes` returns the same scenes the Home app shows.
+- `get_scene` on an existing scene lists every device in it with target and current values.
+- A scene created, edited, run and deleted through the tools appears and disappears in the Home app accordingly.
+- Running a scene that contains a lock is held by the safety gate.
+
+## Item 2: TVs and media
+
+Televisions gain power, input, remote-key and volume control. The current code does not recognise the Television service, so TVs list as type `unknown` and cannot be controlled.
+
+| Tool | Purpose | Risk tier |
+| --- | --- | --- |
+| `list_tvs` | TVs with room, power state, current input and reachability | Read |
+| `get_tv_state` | Power, active input, available inputs, media state, volume and mute where present | Read |
+| `set_tv_power` | On or off, with read-back | Control |
+| `set_tv_input` | Switch input by name or identifier | Control |
+| `send_tv_key` | Remote keys: arrows, select, back, exit, play/pause, info, rewind, fast-forward | Control |
+| `set_tv_volume` | Step up or down, set absolute volume where supported, mute | Control |
+
+**HomeKit APIs.** HomeKit's public Swift constants cover `Active` but not the Television family, so the catalogue from groundwork supplies the UUIDs. Take them from the HAP-NodeJS definitions and verify each one against a real TV before relying on it.
+
+| Service or characteristic | Short UUID | Used for |
+| --- | --- | --- |
+| Television (service) | `D8` | Finding TVs |
+| Input Source (service) | `D9` | Listing inputs |
+| Television Speaker (service) | `113` | Volume and mute |
+| Active | `B0` | Power |
+| Active Identifier | `E7` | Current input |
+| Configured Name | `E3` | Input and TV names |
+| Remote Key | `E1` | Remote keys |
+| Current Media State | `E0` | Playing, paused, stopped |
+| Volume Selector | `EA` | Volume up and down |
+| Mute | `11A` | Mute |
+
+**Design notes**
+
+- Start with a spike: use the generic tool from item 6 to dump every service and characteristic of one TV. This confirms that HomeKit exposes Television services to a third-party app on this Mac before any TV-specific code is written.
+- Every write reads the value back and reports requested against actual. A TV that accepts the command but stays on is then a visible failure, not a silent success.
+- State is what HomeKit believes. If a bridge has lost track of a TV, the tool reports the stale value; include `reachable` and the time of the last observed change (from item 10) so staleness can be spotted.
+- An Apple TV added natively to the Home app may not appear as an accessory to third-party apps. TVs published through Homebridge appear as ordinary accessories.
+
+**Done when**
+
+- `list_tvs` shows each TV that the Home app shows as a television tile.
+- Power off and on work on each TV, with read-back matching the screen.
+- Input switching and at least the arrow and select keys work on one TV.
+- A TV action added to a scene through `update_scene` runs with the scene.
+
+## Item 3: Automations
+
+Automations become listable, explainable and switchable first, with creation as a second stage. This is the largest item because HomeKit's trigger model has many event and condition types.
+
+| Tool | Purpose | Risk tier | Stage |
+| --- | --- | --- | --- |
+| `list_automations` | Each automation: name, enabled, trigger summary, scenes it runs, last fire date | Read | A |
+| `get_automation` | Full detail: events, conditions, end events, recurrence, attached scenes | Read | A |
+| `set_automation_enabled` | Turn one on or off | Configure | A |
+| `create_automation` | Time-of-day, sunrise or sunset, or device-state trigger that runs one or more scenes | Configure | B |
+| `delete_automation` | Remove one | Configure | B |
+
+**HomeKit APIs.** `HMHome.triggers`; `HMTimerTrigger` (fire date, recurrence); `HMEventTrigger` with `HMCharacteristicEvent`, `HMCharacteristicThresholdRangeEvent`, `HMCalendarEvent`, `HMSignificantTimeEvent`, `HMPresenceEvent`, `HMLocationEvent` and `HMDurationEvent`; `predicate` for conditions; `enable(_:)`, `addTrigger`, `removeTrigger`, `addActionSet`.
+
+**Design notes**
+
+- Stage A is read plus enable and disable. It answers "what could have turned that on" and is safe to ship early.
+- Stage B limits creation to three trigger shapes: a time, a sun event with offset, and a characteristic reaching a value. Presence and location triggers are read-only.
+- Conditions are `NSPredicate` objects. Render them as plain text for reading; build them only from HomeKit's own predicate helpers when creating.
+- An automation runs scenes, so creating one that targets a lock, garage door or alarm goes through the safety gate at creation time.
+- Automations converted to Shortcuts in the Home app may be hidden from third-party apps or appear without their actions. Report what the API returns and label gaps as such.
+
+**Done when**
+
+- `list_automations` matches the Home app's Automation tab for standard automations.
+- Disabling and re-enabling one through the tools is reflected in the Home app.
+- A time-based automation created through the tools fires and runs its scene.
+
+## Item 4: Thermostats and climate
+
+Thermostats move from read-only temperature to full control, and heater-coolers, humidifiers and air purifiers are added. Upstream lists thermostat control as "coming soon"; the code recognises the service but never writes to it.
+
+| Tool | Purpose | Risk tier |
+| --- | --- | --- |
+| `get_climate_state` | Current and target temperature, mode, current activity, humidity, thresholds, display units | Read |
+| `set_climate` | Any of: mode (off, heat, cool, auto), target temperature, heating and cooling thresholds, target humidity, fan speed, swing | Control |
+
+**HomeKit APIs.** Thermostat service: `TargetTemperature`, `TargetHeatingCooling`, `CurrentHeatingCooling`, `CoolingThreshold`, `HeatingThreshold`, `TemperatureUnits`, `CurrentRelativeHumidity`, `TargetRelativeHumidity`. Heater Cooler, Humidifier Dehumidifier and Air Purifier services: `Active`, their target-state characteristics, `RotationSpeed`, `SwingMode`.
+
+**Design notes**
+
+- One tool covers all four service types; it writes only the fields passed and only those the device has.
+- HomeKit stores temperature in Celsius. Accept and return both, with a `unit` argument that defaults to the device's display unit.
+- Validate each value against the characteristic's own minimum, maximum and step before writing, and return the nearest valid value on a step error.
+- Clamp target temperatures to a configurable safe range in the safety settings, so a mistyped value cannot set 35 °C.
+
+**Done when** mode and setpoint changes on a real thermostat or AC unit match the Home app, and an out-of-range value is refused with the valid range in the message.
+
+## Item 5: More device types
+
+The existing `list_devices`, `get_device_state` and `control_device` tools are extended to every common HomeKit service, so no new tools are needed here. Today six service types are controllable and anything else lists as `unknown`.
+
+| Device type | HomeKit service | New `control_device` actions | Risk tier |
+| --- | --- | --- | --- |
+| Blinds, shades, windows, doors | Window Covering, Window, Door | `position` (0–100), `open`, `close`, `stop`, `tilt` | Control; Secure for Door |
+| Fans | Fan (v2) | `speed`, `direction`, `oscillate` | Control |
+| Lights | Lightbulb | `color_temperature` (already recognised, never written) | Control |
+| Security systems | Security System | `arm_home`, `arm_away`, `arm_night`, `disarm` | Secure |
+| Sprinklers and valves | Valve, Irrigation System, Faucet | `on`, `off`, `duration` | Control |
+| Speakers | Speaker | `volume`, `mute` | Control |
+| Sensors | Temperature, Humidity, Light, Air Quality, Smoke, Carbon Monoxide, Carbon Dioxide, Leak | read only | Read |
+| Buttons | Stateless Programmable Switch | read only; presses surface as events in item 10 | Read |
+| Battery | Battery | level, low-battery flag, charging state on every device that has one | Read |
+
+**Design notes**
+
+- Type detection moves from the hard-coded `switch` in `accessoryToDict` to the catalogue, and an accessory reports all of its services instead of the first recognised one.
+- `get_device_state` returns every readable characteristic for the addressed service, using catalogue names and decoded enum labels, such as `"doorState": "closing"`.
+- `list_devices` gains filters: `room`, `home`, `type`, `reachable` and `low_battery`.
+- Each new action is a thin wrapper over the generic write from item 6, so validation and read-back are shared.
+
+**Done when** each row has been exercised against a real device or the HomeKit Accessory Simulator, and no accessory in the home lists as `unknown` unless it has no standard service.
+
+## Item 6: Generic characteristic read/write
+
+Three tools expose any characteristic of any accessory, with validation, and every other control feature in this scope is built on them. This is the first feature to build after groundwork.
+
+| Tool | Purpose | Risk tier |
+| --- | --- | --- |
+| `get_accessory` | One accessory in full: every service and characteristic with current value, format, unit, range, step, valid values, and whether it is readable, writable and notifying; plus manufacturer, model, firmware and bridge | Read |
+| `read_characteristic` | Fresh read of one or more characteristics from the device, not the cached value | Read |
+| `write_characteristic` | Write one characteristic after validation; returns previous, requested and read-back values | Control, or Secure by characteristic type |
+
+**HomeKit APIs.** `HMAccessory.services`, `HMService.characteristics`, `HMCharacteristic.properties`, `HMCharacteristic.metadata` (format, units, minimum, maximum, step, valid values), `readValue`, `writeValue`.
+
+**Design notes**
+
+- Characteristics are addressed by catalogue name, such as `Brightness`, or by UUID for vendor-specific ones.
+- Validation happens before the write: writable flag, format, range, step and valid values. A refusal names the reason and the nearest valid value.
+- Values are coerced, so `"true"`, `1` and `true` all work for a boolean.
+- The risk tier comes from the characteristic type, not the tool. Lock target state, target door state and security system target state are always Secure, so the generic tool cannot be used to bypass the gate in item 9.
+- Reads run in parallel with a per-characteristic timeout, and an unreachable accessory returns cached values labelled as cached.
+
+**Done when** `get_accessory` on a TV, a light and a sensor returns complete, correctly named output; a write outside the valid range is refused; and a write to a lock's target state is held by the safety gate.
+
+## Item 7: Batch control
+
+One call changes many devices and reports each outcome, replacing a round trip per device.
+
+| Tool | Purpose | Risk tier |
+| --- | --- | --- |
+| `control_devices` | Apply one action to a selection: explicit ids, or a filter by room, zone, home and type; or apply a list of different device and action pairs | Control; Secure devices are skipped and listed unless confirmed |
+| `get_devices_state` | State of every device in a selection in one call | Read |
+
+**Design notes**
+
+- Writes run in parallel with a per-device timeout. One failure does not stop the others, and the call is not atomic.
+- The result lists each device with previous, requested and read-back values, then a summary count of succeeded, failed, skipped and unreachable.
+- A `dry_run` flag returns the resolved selection and planned writes without sending anything.
+- A filter that matches more than a configurable number of devices (default 25) requires `dry_run` first.
+- Filters never select Secure devices implicitly. "Turn off everything downstairs" does not touch a lock or alarm.
+
+**Done when** "all lights in one room off" completes in one call with per-device results, and a room containing a lock leaves the lock untouched and says so.
+
+## Item 8: Housekeeping
+
+Devices, rooms, zones and groups can be renamed and reorganised through tools. Pairing new accessories and removing existing ones stay out of scope: pairing needs setup codes and physical access, and removal is hard to undo.
+
+| Tool | Purpose | Risk tier |
+| --- | --- | --- |
+| `rename_device` | Rename an accessory or one of its services | Configure |
+| `move_device` | Assign an accessory to a different room | Configure |
+| `manage_room` | Create, rename or delete a room | Configure |
+| `list_zones` / `manage_zone` | List zones; create, rename, delete, add or remove rooms | Read / Configure |
+| `list_groups` / `manage_group` | List service groups; create, rename, delete, add or remove services | Read / Configure |
+
+**HomeKit APIs.** `HMAccessory.updateName`, `HMService.updateName`, `HMHome.assignAccessory(_:to:)`, `addRoom(withName:)`, `removeRoom`, `HMRoom.updateName`, `HMHome.zones`, `addZone`, `HMZone.addRoom`, `HMHome.serviceGroups`, `addServiceGroup`, `HMServiceGroup.addService`.
+
+**Design notes**
+
+- Renames change what Siri and existing name-based references resolve to. The result returns old and new names, and tools elsewhere prefer ids for this reason.
+- Deleting a room moves its accessories to the home's default room; the tool states how many will move and requires `dry_run` first when the room is not empty.
+- Every Configure change is written to the change log from item 9 with enough detail to reverse it by hand.
+
+**Done when** a rename, a room move and a zone edit made through the tools each appear in the Home app, and deleting a non-empty room without a dry run is refused.
+
+## Item 9: Safety gate
+
+Every tool carries a risk tier, and locks, garage doors and alarms are off by default and controlled through a separate tool. Today `control_device` unlocks a door or opens a garage with the same call that turns on a lamp, with no check of any kind.
+
+| Tier | Covers | Default |
+| --- | --- | --- |
+| Read | Listing, state, scenes, automations, events | On |
+| Control | Lights, switches, TVs, climate, blinds, running ordinary scenes | On |
+| Configure | Creating or editing scenes and automations, renames, rooms, zones, groups | On, logged |
+| Secure | Lock and unlock, garage and door open and close, alarm arm and disarm, and any scene or automation containing those | Off until enabled per device |
+
+| Tool | Purpose | Risk tier |
+| --- | --- | --- |
+| `control_secure_device` | The only tool that can operate a lock, garage door, door or alarm | Secure |
+| `get_safety_settings` | Current mode, which devices are enabled for Secure control, limits | Read |
+| `get_change_log` | Every write the server has made: time, tool, device, characteristic, old and new value, result | Read |
+
+**Design notes**
+
+- **Separate tool.** Secure actions live in their own tool so an MCP client can require approval for it on every call while letting light switches through. `control_device`, `write_characteristic`, `control_devices` and `run_scene` refuse Secure targets and name the right tool.
+- **Per-device allowlist.** A Safety pane in the app lists each lock, garage door, door and alarm with a switch, all off after install. Settings change only in the app, never through a tool.
+- **Confirmation on the Mac.** An optional setting shows a native dialog on the Mac for each Secure action, with a timeout that refuses. This is the only check that does not depend on the MCP client.
+- **Global mode.** Read-only, Control, or Full, selectable in the app and shown in the menu bar.
+- **Change log.** Append-only JSON Lines file in the app's Application Support folder, rotated by size.
+- **Limits.** A cap on writes per minute and on devices per batch, both configurable.
+- **Unambiguous targets.** Secure actions require the device id, not a name.
+- **Event forwarding.** MCPPost sends home activity to a configured HTTP endpoint. Warn in the UI when the endpoint is not on the local machine.
+
+**Done when** a fresh install refuses every lock, garage and alarm action; enabling one device in the app allows only that device; a scene containing a lock cannot be run through `run_scene`; and every write appears in `get_change_log`.
+
+## Item 10: Event delivery and history
+
+One recorder captures every state change in the home to a local database, and tools query it by device, room, type and time. Today two separate managers buffer the last 100 motion, occupancy, doorbell and contact events in memory, and only after `subscribe_events` is called.
+
+| Tool | Purpose | Risk tier |
+| --- | --- | --- |
+| `get_events` | Events filtered by device, room, type, characteristic and time range, newest first, with paging | Read |
+| `get_device_history` | One device's changes over a period: each characteristic's values with timestamps, plus count, minimum, maximum and last value for numeric ones | Read |
+| `get_recorder_status` | Whether recording is running, since when, database size, retention, and gaps in coverage | Read |
+
+**HomeKit APIs.** `HMCharacteristic.enableNotification` on every notifying characteristic; `HMAccessoryDelegate` for value and reachability updates; `HMHomeDelegate` for accessories, rooms, scenes and automations being added, removed or changed; `HMActionSet.lastExecutionDate` and `HMTrigger.lastFireDate` for scene and automation runs.
+
+**Design notes**
+
+- **Storage.** SQLite through the system library, so no new dependency. One table of events: time, home, room, accessory id, service, characteristic, old value, new value, source. Default retention 30 days, configurable.
+- **Source tagging.** HomeKit does not say who caused a change. The recorder marks writes made by this server as `self` and everything else as `external`, which separates assistant actions from Home app, Siri and automation activity.
+- **Noise control.** Chatty characteristics such as power draw are throttled per characteristic, with the interval configurable.
+- **Coverage is honest.** Events arrive only while the app runs. The recorder logs its own start and stop times, and query results state any gap inside the requested range.
+- **Push delivery.** Polling `get_events` is the baseline because it works in every MCP client. MCP resource subscriptions are added as an optional second path, and MCPPost is extended from four event types to any, with filters.
+- **Compatibility.** `subscribe_events`, `get_pending_events`, `list_motion_sensors` and `get_motion_state` stay as thin wrappers over the recorder.
+
+**Done when** toggling a light in the Home app appears in `get_events` within seconds tagged `external`; the same change through a tool is tagged `self`; history survives an app restart; and a query spanning a period when the app was closed reports the gap.
+
+## Risks and open decisions
+
+Four assumptions about what HomeKit exposes to a third-party app are unverified, and each is tested by a short spike before the feature that depends on it.
+
+| Risk | Affects | How to check early |
+| --- | --- | --- |
+| Television services may not be visible to third-party apps, or only partly | Item 2 | Dump one TV with `get_accessory` as soon as item 6 works |
+| Natively added Apple TVs and HomePods may not appear as accessories | Item 2 | Compare `list_devices` with the Home app |
+| Scenes with non-characteristic actions, and automations converted to Shortcuts, may be hidden or incomplete | Items 1, 3 | List scenes and automations and compare with the Home app |
+| The HomeKit entitlement may not sign, or may expire quickly, on a free developer team | Everything | Build and launch the unmodified upstream code under your own team first |
+| Mac Catalyst may lack an API that iOS has | Items 1, 3, 8 | Compile a file that references each API listed in this document during groundwork |
+| Splitting the source makes later upstream changes hard to merge | Maintenance | Accept it; upstream has 14 commits and merges can be done by hand |
+| State reported by a bridge can be stale | Items 1, 2, 7 | Read back after every write and surface reachability and last-change time |
+
+Decisions to make before step 0:
+
+- [ ] Fork name, bundle identifier and whether the repository is public from the start
+- [ ] Signing route: A (free Personal Team, if it works), B (paid membership) or C (wrapper over HomeClaw)
+- [ ] Whether to keep the Govee and Scrypted plugins or remove them to cut the code in half
+- [ ] Whether Secure control is wanted at all, or the fork should refuse locks, garage doors and alarms outright
+- [ ] Event retention period and whether MCPPost stays
+- [ ] Whether to offer the finished work back to upstream as pull requests
+
+## Kickoff prompt for Claude Code
+
+This prompt starts step 0 in the cloned fork. Save this document as `docs/SCOPE.md` in the repository first so Claude Code can read it; each later step uses the same prompt with the step name changed.
+
+```text
+You are working in my fork of HomeMCPBridge, a Mac Catalyst app that exposes
+Apple HomeKit over MCP on stdio. Read CLAUDE.md, docs/SCOPE.md and
+HomeMCPBridge/main.swift before changing anything.
+
+Task: the "Groundwork (step 0)" section of docs/SCOPE.md, and nothing beyond it.
+
+Rules:
+- No behaviour change. The 14 existing tools must return the same results.
+- First commit only moves code out of main.swift into folders. Logic changes
+  come in later commits, one concern per commit.
+- Build with:
+  xcodebuild -scheme HomeMCPBridge \
+    -destination 'platform=macOS,variant=Mac Catalyst' build
+  and run it after every commit. Fix warnings you introduce.
+- Add the XCTest target and the stdio smoke script described in the scope.
+  Run both before you report a step as done.
+- Do not call any tool that writes to a real device while testing. Use the
+  fakes behind the HomeKit protocols, or ask me to test by hand.
+- Never touch signing settings, the bundle identifier or entitlements without
+  asking me first.
+- If a HomeKit API named in the scope does not compile on Mac Catalyst, stop
+  and tell me which one, with the compiler error.
+
+When finished, give me: the commits you made, the output of the build and
+test runs, and anything in the scope you found to be wrong or unclear.
+```
+
+For steps 1 to 10, replace the task line with the section name, for example `the "Item 6: Generic characteristic read/write" section`, and keep the rules. Each section's "Done when" list is the acceptance test to run by hand against the real home before moving on.
