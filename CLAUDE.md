@@ -18,7 +18,8 @@ Native macOS HomeKit integration for AI assistants via the Model Context Protoco
 
 | Folder | Contents |
 | --- | --- |
-| `App/` | `AppDelegate`, `SceneDelegate` |
+| `App/` | `AppDelegate`, `SceneDelegate`, `LaunchResponsibility` |
+| `Core/` | HomeKit-free logic, unit-tested with `swift test` |
 | `MCP/` | `MCPServer`: tool list and dispatch |
 | `HomeKit/` | `HomeKitManager`, `CameraManager`, `DeviceSummary` |
 | `Events/` | `MotionSensorManager`, `ContactSensorManager`, `MCPPostManager` |
@@ -37,13 +38,25 @@ Native macOS HomeKit integration for AI assistants via the Model Context Protoco
 
 Broadcasts motion, occupancy, doorbell and contact events to an HTTP endpoint configured in the MCPPost tab. Payload format is in the README.
 
-## Building
+## Building and testing
 
 ```bash
+# Compile check, no signing needed
 xcodebuild -scheme AppleHomeMCP -destination 'platform=macOS,variant=Mac Catalyst' CODE_SIGNING_ALLOWED=NO build
+
+# Unit tests for the HomeKit-free core (AppleHomeMCP/Core), no signing needed
+swift test
+
+# Signed build with the team set in the project, then a read-only stdio smoke test
+xcodebuild -scheme AppleHomeMCP -destination 'platform=macOS,variant=Mac Catalyst' -allowProvisioningUpdates build
+scripts/smoke.py
 ```
 
-This checks compilation only. An unsigned build aborts at launch on its first HomeKit call (TCC), so running the app, including a stdio smoke test, needs a build signed with a profile that carries the HomeKit entitlement. Build and run from Xcode with "My Mac (Mac Catalyst)" for that.
+- An unsigned build compiles but aborts at launch on its first HomeKit call (TCC). Only a build signed with a profile carrying the HomeKit entitlement can run.
+- `AppleHomeMCP/Core` must stay free of HomeKit, UIKit and AppKit imports: it is compiled into the app and also into the SwiftPM target `AppleHomeCore` (see `Package.swift`), which is how it gets tested. Tests live in `Tests/AppleHomeCoreTests`.
+- macOS holds the *launching* process responsible for HomeKit access, so a binary started by a shell or MCP client would be killed. `App/LaunchResponsibility.swift` re-executes the app with responsibility disclaimed before anything touches HomeKit; it is called first thing in `main.swift`. Do not move HomeKit access ahead of it.
+- `scripts/smoke.py` only calls read-only tools. Keep it that way.
+- Signing currently uses a free Personal Team, whose profiles expire after 7 days; rebuild when the app stops launching.
 
 Three compiler warnings predate the fork: `NSLock` use in an async context in `CameraManager.swift`, and an unmutated `var` in `SetupViewController.swift`.
 

@@ -31,6 +31,8 @@ xcodebuild -scheme AppleHomeMCP -destination 'platform=macOS,variant=Mac Catalys
 
 An unsigned build compiles but cannot run: macOS terminates it on its first HomeKit call.
 
+Unit tests for the HomeKit-free core run with `swift test`. After a signed build, `scripts/smoke.py` pipes `initialize`, `tools/list` and read-only tool calls through the app and checks the replies.
+
 ## Configuration
 
 Add the app's binary to your MCP configuration (`.mcp.json`, or the Claude Desktop config):
@@ -99,7 +101,8 @@ Contact sensors send `"state": "open"` and `"isOpen": true` in `data` instead of
 
 | Folder | Contents |
 | --- | --- |
-| `AppleHomeMCP/App` | App and scene delegates |
+| `AppleHomeMCP/App` | App and scene delegates, launch handling |
+| `AppleHomeMCP/Core` | HomeKit-free logic, tested through `Package.swift` |
 | `AppleHomeMCP/MCP` | MCP server: JSON-RPC over stdin/stdout, tool list and dispatch |
 | `AppleHomeMCP/HomeKit` | HomeKit manager, cameras |
 | `AppleHomeMCP/Events` | Motion and contact sensors, MCPPost |

@@ -45,7 +45,7 @@ def main():
         line = proc.stdout.readline()
         if not line:
             sys.exit(f"FAIL: no reply to {method} (exit code {proc.poll()}). "
-                     "An unsigned build aborts on its first HomeKit call.")
+                     "An unsigned build, or one without HomeKit permission, aborts on its first HomeKit call.")
         reply = json.loads(line)
         if reply.get("id") != msg_id:
             failures.append(f"{method}: reply id {reply.get('id')!r}, expected {msg_id!r}")

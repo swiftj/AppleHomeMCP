@@ -16,6 +16,9 @@ import AppKit
 
 // MARK: - Main
 
+// Must run before anything touches HomeKit.
+LaunchResponsibility.disclaimIfNeeded()
+
 UIApplicationMain(
     CommandLine.argc,
     CommandLine.unsafeArgv,
