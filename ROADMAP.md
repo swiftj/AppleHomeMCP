@@ -445,6 +445,13 @@ Recorded on 6 December 2026 while doing step 0. They correct or sharpen the sect
 - The two design notes above about Secure devices and the 25-device limit no longer apply (decision of 6 December 2026): filters select locks and alarms like anything else, though the named actions (`on`, `off`, `brightness`) only apply where the device has those characteristics.
 - Each write a batch sends is one change-log entry; devices that failed, were unreachable or were skipped get one entry each.
 
+### Climate (item 4), 6 December 2026
+
+- `get_climate_state` and `set_climate` are built on `Core/Climate`. Checked against the real thermostat without changing anything: state reads fresh (mode, activity, current and target temperature in both units, thresholds, humidity, display units), and with no device given the tool returns every climate device.
+- `set_climate` dry runs plan correctly: 70 °F becomes 21.1 °C on the device's 0.1 step; a number with no unit is read in the device's display unit (Fahrenheit here); 150 °C is refused with the device's range (7.2 to 25.4 °C); `humidify` is refused on a thermostat with its valid modes; `fan_speed` is listed as missing because the thermostat has no fan control.
+- The safe-range clamp in the design notes above was dropped (decision of 6 December 2026): the device's own range is the only limit.
+- Only a thermostat exists in this home, so heater-coolers, humidifiers and air purifiers are covered by unit tests only.
+
 ### Hand tests saved for the end
 
 Nothing below has been run against a real device; John asked to do them together once all code is written.
@@ -454,6 +461,7 @@ Nothing below has been run against a real device; John asked to do them together
 - `run_scene` on a real scene; create, edit, run and delete a scene and watch it appear and disappear in the Home app.
 - `set_tv_power` off and on for each TV; `send_tv_key` arrows and select; `set_tv_volume` up, down, set, mute and unmute; a TV action added to a scene with `update_scene`.
 - `control_devices`: all lights in one room off and on in one call, with per-device read-back; a list of different device and action pairs; one unreachable device in the selection.
+- `set_climate` on the thermostat: a setpoint change and a mode change, compared with the Home app.
 - No stray window in Mission Control or Cmd-Tab while a client has the server running; reads still work after sleep and screen lock.
 - First launch from Finder still shows the HomeKit permission prompt.
 

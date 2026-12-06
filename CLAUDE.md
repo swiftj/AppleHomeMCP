@@ -20,7 +20,7 @@ Native macOS HomeKit integration for AI assistants via the Model Context Protoco
 | Folder | Contents |
 | --- | --- |
 | `App/` | `AppDelegate`, `HeadlessWindow`, `LaunchResponsibility` |
-| `Core/` | HomeKit-free logic, unit-tested with `swift test`: `MCP`, `Addressing`, `Catalogue`, `Characteristics`, `Scenes`, `Television`, `Batch`, `Safety` (change log), and (not yet wired to tools) `Climate`, `Recorder` |
+| `Core/` | HomeKit-free logic, unit-tested with `swift test`: `MCP`, `Addressing`, `Catalogue`, `Characteristics`, `Scenes`, `Television`, `Batch`, `Climate`, `Safety` (change log), and (not yet wired to tools) `Recorder` |
 | `MCP/` | `MCPServer` (stdio loop) and `Tools/` (tool definitions) |
 | `HomeKit/` | `HomeKitManager`, `HomeKitAdapters`, `CameraManager`, `DeviceSummary` |
 | `Events/` | `MotionSensorManager`, `ContactSensorManager` |
@@ -42,7 +42,9 @@ Televisions are `TVAccess` (`Core/Television`), exposed in `MCP/Tools/TVTools.sw
 
 Batch control is `Core/Batch` (selection, planner, executor, state), exposed in `MCP/Tools/BatchTools.swift`; zones come from `HMHome.zones` and each write is recorded with `ToolSupport.recordBatch`.
 
-`Core/Climate` and `Core/Recorder` (SQLite event store) hold tested logic for roadmap items 4 and 10. They are kept on purpose (John, 6 December 2026) though not yet registered as tools or backed by HomeKit adapters.
+Climate is `ClimateControl` (`Core/Climate`), exposed in `MCP/Tools/ClimateTools.swift`; each field written is recorded with `ToolSupport.recordFields`.
+
+`Core/Recorder` (SQLite event store) holds tested logic for roadmap item 10. It is kept on purpose (John, 6 December 2026) though not yet registered as tools or backed by HomeKit adapters.
 
 ## No restrictions of our own
 

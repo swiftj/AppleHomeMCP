@@ -31,6 +31,7 @@ enum ToolSupport {
         case let error as SceneError: return MCPToolError(error.message, extra: error.fields)
         case let error as TVError: return MCPToolError(error.message, extra: error.fields)
         case let error as BatchError: return MCPToolError(error.message, extra: error.fields)
+        case let error as ClimateError: return MCPToolError(error.message, extra: error.fields)
         default: return MCPToolError(error.localizedDescription)
         }
     }
@@ -117,6 +118,26 @@ enum ToolSupport {
                                       error: device["error"] as? String ?? device["message"] as? String))
             }
         }
+    }
+
+    /// Records a result made of several field writes on one device (`set_climate`):
+    /// one entry per field, successful or failed.
+    static func recordFields(tool: String, result: [String: Any]) {
+        for field in result["fields"] as? [[String: Any]] ?? [] {
+            let succeeded = field["success"] as? Bool == true
+            record(ChangeLogEntry(time: Date(), tool: tool, deviceID: result["id"] as? String,
+                                  deviceName: result["name"] as? String, service: result["service"] as? String,
+                                  characteristic: field["characteristic"] as? String,
+                                  oldValue: JSONScalar(any: field["previous"]) ?? .null,
+                                  newValue: JSONScalar(any: field["written"] ?? field["value"]) ?? .null,
+                                  result: succeeded ? .success : .failed, error: field["error"] as? String))
+        }
+    }
+
+    /// Records a call that was stopped before anything reached a device.
+    static func recordRefusal(tool: String, arguments: [String: Any], error: String) {
+        record(ChangeLogEntry(time: Date(), tool: tool, deviceID: arguments["id"] as? String,
+                              deviceName: arguments["name"] as? String, result: .refused, error: error))
     }
 
     private static func record(_ entry: ChangeLogEntry) {

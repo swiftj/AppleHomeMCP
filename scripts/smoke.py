@@ -14,6 +14,7 @@ EXPECTED_TOOLS = {
     "get_accessory", "read_characteristic", "write_characteristic",
     "get_change_log",
     "control_devices", "get_devices_state",
+    "get_climate_state", "set_climate",
     "list_scenes", "get_scene", "run_scene", "create_scene", "update_scene", "delete_scene",
     "list_tvs", "get_tv_state", "set_tv_power", "set_tv_input", "send_tv_key", "set_tv_volume",
     "list_cameras", "capture_snapshot",

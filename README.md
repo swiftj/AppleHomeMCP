@@ -8,7 +8,7 @@ This is a fork of [coalsi/HomeMCPBridge](https://github.com/coalsi/HomeMCPBridge
 
 ## Status
 
-Working today: the device, camera and motion tools inherited from upstream, generic characteristic access (`get_accessory`, `read_characteristic`, `write_characteristic`), control of locks, garage doors and alarms, scenes (list, inspect, run, create, edit, delete), televisions (power, input, remote keys, volume), batch control and batch state, and a change log. Climate, automations and the event history are planned; their HomeKit-free logic exists and is tested, but is not yet reachable through tools. Packaging as a Claude Desktop extension is not done yet.
+Working today: the device, camera and motion tools inherited from upstream, generic characteristic access (`get_accessory`, `read_characteristic`, `write_characteristic`), control of locks, garage doors and alarms, scenes (list, inspect, run, create, edit, delete), televisions (power, input, remote keys, volume), batch control and batch state, climate (thermostats, heater-coolers, humidifiers, air purifiers), and a change log. Automations and the event history are planned; their HomeKit-free logic exists and is tested, but is not yet reachable through tools. Packaging as a Claude Desktop extension is not done yet.
 
 ## Requirements
 
@@ -79,6 +79,8 @@ This table is generated from the app's tool registry by `scripts/update-tool-doc
 | `set_tv_volume` | Control | Change a television's volume through its speaker: up or down in steps, set to an absolute level where the TV allows it, or mute and unmute. get_tv_state says which of these the TV supports. |
 | `control_devices` | Control | Change many devices in one call and get each outcome. Select with 'ids' or 'devices', or with a 'filter' by room, zone, home and type, and give one 'action' for all; or give 'actions', a list of different device and action pairs. Writes run in parallel and each is read back; one failure does not stop the others. With dry_run, returns the resolved devices and planned writes without sending anything. |
 | `get_devices_state` | Read | The state of many devices in one call, read in parallel: select with 'ids' or 'devices', or with a 'filter' by room, zone, home and type. An unreachable or slow device is still listed, with the values HomeKit has cached. |
+| `get_climate_state` | Read | The state of a thermostat, heater-cooler, humidifier or air purifier, read fresh: mode, what it is doing now, current and target temperature (Celsius and Fahrenheit), heating and cooling thresholds, humidity, fan speed, swing and display units. With no device given, returns every climate device. |
+| `set_climate` | Control | Change a thermostat, heater-cooler, humidifier or air purifier: any of mode, target temperature, heating and cooling thresholds, target humidity, fan speed and swing. Only the fields given are written, each is read back, and a field the device does not have is listed as missing. Values are checked against the device's own range and step first; one invalid value stops the whole call. With dry_run, returns the planned writes without sending anything. |
 | `get_change_log` | Read | Every write this server has made or refused, newest first: time, tool, device, characteristic, old and new value, result and error. |
 | `list_cameras` | Read | List all HomeKit cameras. |
 | `capture_snapshot` | Read | Capture a snapshot from a HomeKit camera. Returns base64-encoded JPEG image. |
