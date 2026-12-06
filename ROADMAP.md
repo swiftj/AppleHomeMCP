@@ -384,7 +384,7 @@ Decisions to make before step 0:
 - [x] No restrictions beyond HomeKit's own: locks, garage doors and alarms are controlled like any device, and permissions are left to the MCP client (item 9)
 - [x] No interface: a pure MCP server, to be installed as a Claude Desktop extension. The settings window, menu bar item and MCPPost are removed
 - [ ] Event retention period
-- [ ] Packaging as a Claude Desktop extension, and the signing that needs (a free Personal Team profile expires after 7 days)
+- [x] Packaging as a Claude Desktop extension: `scripts/package-extension.py` (see "Claude Desktop extension" under the findings). The signing limit stands: a free Personal Team profile expires after 7 days and covers only this Mac
 - [ ] Whether to offer the finished work back to upstream as pull requests
 
 ## Findings from groundwork
@@ -487,6 +487,13 @@ Recorded on 6 December 2026 while doing step 0. They correct or sharpen the sect
 - Read against the real home: one zone (Main Level, 3 rooms) and no service groups. Dry runs of a rename, a move, a room create, a room delete (13 accessories would move), a zone create and a group create returned the right plans. Nothing was renamed, moved, created or deleted there.
 - Not built: renaming a home, and pairing or removing accessories (out of scope).
 
+### Claude Desktop extension, 6 December 2026
+
+- `scripts/package-extension.py` makes a signed Release build, copies the app and `extension/manifest.json` into `build/extension`, fills in the manifest's version and its 46 tools from the app's own `tools/list`, and packs `dist/AppleHomeMCP.mcpb` with `@anthropic-ai/mcpb` 2.1.2 (manifest version 0.3, server type `binary`, macOS only). The bundle is 6 files, 1.6 MB.
+- The app bundle has no symlinks, so it survives the zip: the script unpacks the result and checks the code signature and the executable bit. The unpacked copy also passed `scripts/smoke.py`, including the fresh device read, from a path outside DerivedData.
+- Not done: installing it in Claude Desktop (a hand test, below). Unknown until then: whether macOS asks for HomeKit permission again for the copy under Claude's extensions folder, and whether Claude Desktop's launch keeps the app's foreground state that HomeKit needs.
+- Limits: the bundle carries a development-signed app, so it runs only on this Mac and for the 7 days the Personal Team profile lasts; a paid Developer ID would lift both. The bundle is not signed with `mcpb sign`.
+
 ### Hand tests saved for the end
 
 Nothing below has been run against a real device; John asked to do them together once all code is written.
@@ -501,6 +508,7 @@ Nothing below has been run against a real device; John asked to do them together
 - Event history: toggle a light in the Home app and see it in `get_events` as `external`; the same through `control_device` as `self` and not duplicated; run a scene from the Home app and see `scene_run` within a minute; quit and reopen the client and see the gap reported.
 - Automations: compare `list_automations` with the Home app's Automation tab; disable and re-enable one with `set_automation_enabled`; create a time automation a few minutes ahead and see it fire and run its scene; create a characteristic one (a sensor or the lock) and trigger it; delete both with `delete_automation`.
 - Housekeeping: rename a device and one service with `rename_device` and rename them back; move a device to another room and back with `move_device`; create, rename and delete a test room with `manage_room`, including deleting it while it holds one device; create a test zone, add and remove a room, delete it with `manage_zone`; the same for a group with `manage_group`. Each should show in the Home app and in `get_change_log`.
+- Extension: run `scripts/package-extension.py`, install `dist/AppleHomeMCP.mcpb` in Claude Desktop (Settings, Extensions), check that the 46 tools appear, that `list_devices` and a fresh `get_device_state` work from a chat, and that the per-tool permissions behave as wanted.
 - No stray window in Mission Control or Cmd-Tab while a client has the server running; reads still work after sleep and screen lock.
 - First launch from Finder still shows the HomeKit permission prompt.
 

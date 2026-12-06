@@ -8,7 +8,7 @@ This is a fork of [coalsi/HomeMCPBridge](https://github.com/coalsi/HomeMCPBridge
 
 ## Status
 
-Working today: device listing, state and control for every common HomeKit device type (lights, switches, outlets, locks, garage doors, doors, windows and blinds, fans, security systems, valves, speakers, sensors, battery), generic characteristic access (`get_accessory`, `read_characteristic`, `write_characteristic`), scenes (list, inspect, run, create, edit, delete), automations (list, inspect, enable and disable, create, delete), televisions, climate, batch control and batch state, cameras, housekeeping (renaming and moving devices; rooms, zones and service groups), an event history of every change in the home (recorded while the app runs), and a change log. Packaging as a Claude Desktop extension is not done yet.
+Working today: device listing, state and control for every common HomeKit device type (lights, switches, outlets, locks, garage doors, doors, windows and blinds, fans, security systems, valves, speakers, sensors, battery), generic characteristic access (`get_accessory`, `read_characteristic`, `write_characteristic`), scenes (list, inspect, run, create, edit, delete), automations (list, inspect, enable and disable, create, delete), televisions, climate, batch control and batch state, cameras, housekeeping (renaming and moving devices; rooms, zones and service groups), an event history of every change in the home (recorded while the app runs), and a change log. It can be packaged as a Claude Desktop extension (see below).
 
 ## Requirements
 
@@ -33,9 +33,23 @@ An unsigned build compiles but cannot run: macOS terminates it on its first Home
 
 Unit tests for the HomeKit-free core run with `swift test`. After a signed build, `scripts/smoke.py` pipes `initialize`, `tools/list` and read-only tool calls through the app and checks the replies, including one fresh read from a device.
 
+## Claude Desktop extension
+
+`scripts/package-extension.py` makes a signed Release build and packs it, with `extension/manifest.json`, into `dist/AppleHomeMCP.mcpb`:
+
+```bash
+scripts/package-extension.py
+```
+
+It needs Node (for `npx @anthropic-ai/mcpb`) and the signing setup from "Building". Install the bundle by double-clicking it, or in Claude Desktop under Settings, Extensions, Advanced settings, Install Extension. Tool permissions for the 46 tools are then set per tool in the extension's settings.
+
+- Launch the app once from Finder or Xcode before the first use, so macOS can show the HomeKit permission prompt.
+- The bundle contains the signed app, so it runs only on Macs its provisioning profile covers. With a free Personal Team that is the Mac it was built on, for the 7 days the profile lasts; after that, run the script again and reinstall.
+- The bundle itself is not signed (`mcpb sign`), so Claude Desktop shows it as unverified.
+
 ## Configuration
 
-Add the app's binary to your MCP configuration (`.mcp.json`, or the Claude Desktop config):
+Without the extension, add the app's binary to your MCP configuration (`.mcp.json`, or the Claude Desktop config):
 
 ```json
 {

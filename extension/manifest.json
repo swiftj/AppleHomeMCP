@@ -1,0 +1,33 @@
+{
+  "manifest_version": "0.3",
+  "name": "apple-home-mcp",
+  "display_name": "Apple Home",
+  "version": "1.0.0",
+  "description": "Control and inspect Apple Home (HomeKit) from Claude: devices, scenes, automations, climate, TVs, cameras and event history.",
+  "long_description": "AppleHomeMCP is a native macOS MCP server that talks to HomeKit directly, with no Homebridge, Home Assistant or cloud service. It lists and controls every common HomeKit device type (lights, switches, locks, garage doors, blinds, fans, thermostats, security systems, TVs), runs and edits scenes and automations, reorganises rooms, zones and groups, and keeps an event history and a change log on this Mac. The server adds no restrictions of its own: which tools Claude may call is decided by the tool permissions you set for this extension.",
+  "author": {
+    "name": "swiftj",
+    "url": "https://github.com/swiftj"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/swiftj/AppleHomeMCP"
+  },
+  "homepage": "https://github.com/swiftj/AppleHomeMCP",
+  "license": "MIT",
+  "keywords": ["homekit", "apple home", "smart home", "home automation"],
+  "server": {
+    "type": "binary",
+    "entry_point": "server/AppleHomeMCP.app/Contents/MacOS/AppleHomeMCP",
+    "mcp_config": {
+      "command": "${__dirname}/server/AppleHomeMCP.app/Contents/MacOS/AppleHomeMCP",
+      "args": [],
+      "env": {}
+    }
+  },
+  "compatibility": {
+    "platforms": ["darwin"]
+  },
+  "tools": [],
+  "tools_generated": false
+}
