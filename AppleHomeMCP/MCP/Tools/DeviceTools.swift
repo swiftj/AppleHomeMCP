@@ -1,14 +1,36 @@
 import Foundation
+import HomeKit
 
-/// Homes, rooms and name-addressed device tools inherited from upstream.
+/// Homes, rooms and the device tools inherited from upstream.
 enum DeviceTools {
     private static var homeKit: HomeKitManager { HomeKitManager.shared }
 
-    private static let nameSchema: [String: Any] = [
-        "type": "object",
-        "properties": ["name": ["type": "string", "description": "The name of the device"]],
-        "required": ["name"]
+    /// The arguments every device-addressed tool accepts. See `DeviceSelector`.
+    private static let deviceProperties: [String: Any] = [
+        "id": ["type": "string", "description": "The device id from list_devices (accessory UUID, or a service UUID). Preferred over name."],
+        "name": ["type": "string", "description": "The name of the device. Use with room and home if the name is not unique."],
+        "room": ["type": "string", "description": "Room name, to tell apart devices that share a name"],
+        "home": ["type": "string", "description": "Home name, to tell apart devices that share a name"],
+        "service": ["type": "string", "description": "Service id or name, for a device with several controllable services (see 'services' in list_devices)"]
     ]
+
+    /// Resolves the device and service a call is about. Must run on the main queue.
+    private static func resolve(_ arguments: [String: Any]) throws -> (HMAccessory, HMService) {
+        do {
+            let selector = try DeviceSelector(arguments: arguments)
+            let resolver = homeKit.deviceResolver()
+            let device = try resolver.resolve(selector)
+            let service = try resolver.service(of: device, matching: selector.service,
+                                               acceptableTypes: HomeKitManager.controllableServiceTypes)
+            guard let accessory = (device.accessory as? HKAccessory)?.accessory,
+                  let hmService = (service as? HKService)?.service else {
+                throw MCPToolError("Device not found")
+            }
+            return (accessory, hmService)
+        } catch let error as AddressingError {
+            throw MCPToolError(error.message, extra: error.fields)
+        }
+    }
 
     static var all: [MCPTool] {
         [listDevices, listRooms, getDeviceState, controlDevice, listHomes]
@@ -16,20 +38,23 @@ enum DeviceTools {
 
     static let listDevices = MCPTool(
         name: "list_devices",
-        description: "List all HomeKit devices with their names, rooms, types, source, and reachability status.",
+        description: "List all HomeKit devices with their ids, names, rooms, types, source, and reachability status. Devices with several controllable services also list them under 'services'.",
         riskTier: .read
     ) { _ in
         let devices = await MainActor.run { homeKit.listDevices() }.map { d -> [String: Any] in
-            [
+            var device: [String: Any] = [
                 "id": d["id"] as? String ?? "",
                 "name": d["name"] as? String ?? "",
                 "room": d["room"] as? String ?? "Unknown",
+                "home": d["home"] as? String ?? "Unknown",
                 "type": d["type"] as? String ?? "unknown",
                 "reachable": d["reachable"] as? Bool ?? false,
                 "source": "HomeKit",
                 "manufacturer": d["manufacturer"] as? String ?? "Unknown",
                 "model": d["model"] as? String ?? "Unknown"
             ]
+            if let services = d["services"] { device["services"] = services }
+            return device
         }
         log("  -> Found \(devices.count) devices")
         return ["devices": devices, "count": devices.count]
@@ -57,39 +82,48 @@ enum DeviceTools {
 
     static let getDeviceState = MCPTool(
         name: "get_device_state",
-        description: "Get the current state of a HomeKit device (on/off, brightness, color, etc.).",
-        inputSchema: nameSchema,
+        description: "Get the current state of a HomeKit device (on/off, brightness, color, etc.). Address it by id, or by name with optional room and home. An ambiguous name returns the candidates.",
+        inputSchema: ["type": "object", "properties": deviceProperties, "required": [String]()],
         riskTier: .read
     ) { arguments in
-        let name = arguments["name"] as? String ?? ""
-        let state: [String: Any] = await onMainQueue { done in
-            homeKit.getDeviceState(name: name, completion: done)
+        let outcome: Result<[String: Any], Error> = await onMainQueue { done in
+            do {
+                let (accessory, service) = try resolve(arguments)
+                homeKit.getDeviceState(accessory: accessory, service: service) { done(.success($0)) }
+            } catch {
+                done(.failure(error))
+            }
         }
-        log("  -> State for '\(name)'")
-        return try unwrap(state)
+        let state = try unwrap(outcome.get())
+        log("  -> State for '\(state["name"] as? String ?? "")'")
+        return state
     }
 
     static let controlDevice = MCPTool(
         name: "control_device",
-        description: "Control a HomeKit device. Actions: on, off, toggle, brightness (0-100), color ({hue, saturation}), lock, unlock, open, close.",
+        description: "Control a HomeKit device. Address it by id, or by name with optional room and home. Actions: on, off, toggle, brightness (0-100), color ({hue, saturation}), lock, unlock, open, close.",
         inputSchema: [
             "type": "object",
-            "properties": [
-                "name": ["type": "string", "description": "The name of the device"],
+            "properties": deviceProperties.merging([
                 "action": ["type": "string", "description": "Action: on, off, toggle, brightness, color, lock, unlock, open, close"],
                 "value": ["description": "Value for the action"]
-            ],
-            "required": ["name", "action"]
+            ]) { current, _ in current },
+            "required": ["action"]
         ],
         // Becomes Control once locks and garage doors move behind the safety gate (roadmap item 9).
         riskTier: .secure
     ) { arguments in
-        let name = arguments["name"] as? String ?? ""
         let action = arguments["action"] as? String ?? ""
         let value = arguments["value"]
-        let result: [String: Any] = await onMainQueue { done in
-            homeKit.controlDevice(name: name, action: action, value: value, completion: done)
+        let outcome: Result<[String: Any], Error> = await onMainQueue { done in
+            do {
+                let (accessory, service) = try resolve(arguments)
+                homeKit.controlDevice(accessory: accessory, service: service, action: action, value: value) { done(.success($0)) }
+            } catch {
+                done(.failure(error))
+            }
         }
+        let result = try outcome.get()
         guard result["success"] as? Bool == true else {
             throw MCPToolError(result["error"] as? String ?? "Control failed", extra: ["action": action])
         }

@@ -88,29 +88,19 @@ class HomeKitManager: NSObject, HMHomeManagerDelegate {
         return devices
     }
 
-    func getDeviceState(name: String, completion: @escaping ([String: Any]) -> Void) {
-        guard let (accessory, _) = findAccessory(name: name) else {
-            completion(["error": "Device not found: \(name)", "success": false])
-            return
-        }
+    /// Service types `get_device_state` and `control_device` can work with today.
+    static let controllableServiceTypes: Set<String> = [
+        HMServiceTypeLightbulb, HMServiceTypeSwitch, HMServiceTypeOutlet,
+        HMServiceTypeFan, HMServiceTypeGarageDoorOpener, HMServiceTypeLockMechanism
+    ]
 
+    func getDeviceState(accessory: HMAccessory, service: HMService, completion: @escaping ([String: Any]) -> Void) {
         var state: [String: Any] = [
+            "id": accessory.uniqueIdentifier.uuidString,
             "name": accessory.name,
             "reachable": accessory.isReachable,
             "room": accessory.room?.name ?? "Unknown"
         ]
-
-        let controllableService = accessory.services.first { service in
-            [HMServiceTypeLightbulb, HMServiceTypeSwitch, HMServiceTypeOutlet,
-             HMServiceTypeFan, HMServiceTypeGarageDoorOpener, HMServiceTypeLockMechanism]
-                .contains(service.serviceType)
-        }
-
-        guard let service = controllableService else {
-            state["error"] = "No controllable service"
-            completion(state)
-            return
-        }
 
         state["type"] = serviceTypeName(service.serviceType)
 
@@ -152,27 +142,11 @@ class HomeKitManager: NSObject, HMHomeManagerDelegate {
         }
     }
 
-    func controlDevice(name: String, action: String, value: Any?, completion: @escaping ([String: Any]) -> Void) {
-        log("Control: \(name) -> \(action)")
-
-        guard let (accessory, _) = findAccessory(name: name) else {
-            completion(["error": "Device not found: \(name)", "success": false])
-            return
-        }
+    func controlDevice(accessory: HMAccessory, service: HMService, action: String, value: Any?, completion: @escaping ([String: Any]) -> Void) {
+        log("Control: \(accessory.name) -> \(action)")
 
         guard accessory.isReachable else {
             completion(["error": "Device not reachable", "success": false])
-            return
-        }
-
-        let controllableService = accessory.services.first { service in
-            [HMServiceTypeLightbulb, HMServiceTypeSwitch, HMServiceTypeOutlet,
-             HMServiceTypeFan, HMServiceTypeGarageDoorOpener, HMServiceTypeLockMechanism]
-                .contains(service.serviceType)
-        }
-
-        guard let service = controllableService else {
-            completion(["error": "No controllable service", "success": false])
             return
         }
 
@@ -212,16 +186,6 @@ class HomeKitManager: NSObject, HMHomeManagerDelegate {
 
     // MARK: - Private Helpers
 
-    private func findAccessory(name: String) -> (HMAccessory, HMHome)? {
-        let searchName = name.lowercased()
-        for home in homeManager.homes {
-            if let acc = home.accessories.first(where: { $0.name.lowercased() == searchName }) {
-                return (acc, home)
-            }
-        }
-        return nil
-    }
-
     private func accessoryToDict(_ accessory: HMAccessory, homeName: String) -> [String: Any] {
         var type = "unknown"
         for service in accessory.services {
@@ -239,7 +203,7 @@ class HomeKitManager: NSObject, HMHomeManagerDelegate {
             if type != "unknown" { break }
         }
 
-        return [
+        var dict: [String: Any] = [
             "id": accessory.uniqueIdentifier.uuidString,
             "name": accessory.name,
             "room": accessory.room?.name ?? "Default Room",
@@ -249,6 +213,21 @@ class HomeKitManager: NSObject, HMHomeManagerDelegate {
             "manufacturer": accessory.manufacturer ?? "Unknown",
             "model": accessory.model ?? "Unknown"
         ]
+
+        // An accessory with several controllable services (a fan with a light, a
+        // power strip) lists each one so it can be addressed by its own id.
+        let controllable = accessory.services.filter { Self.controllableServiceTypes.contains($0.serviceType) }
+        if controllable.count > 1 {
+            dict["services"] = controllable.map { service -> [String: Any] in
+                [
+                    "id": service.uniqueIdentifier.uuidString,
+                    "name": service.name,
+                    "type": serviceTypeName(service.serviceType),
+                    "primary": service.isPrimaryService
+                ]
+            }
+        }
+        return dict
     }
 
     private func serviceTypeName(_ type: String) -> String {
@@ -272,9 +251,7 @@ class HomeKitManager: NSObject, HMHomeManagerDelegate {
         case HMCharacteristicTypeColorTemperature: return "ColorTemperature"
         case HMCharacteristicTypeCurrentDoorState: return "CurrentDoorState"
         case HMCharacteristicTypeTargetDoorState: return "TargetDoorState"
-        case "00000019-0000-1000-8000-0026BB765291": return "LockCurrentState"
-        case "00000020-0000-1000-8000-0026BB765291": return "LockTargetState"
-        default: return type
+        default: return HAPCatalogue.characteristicName(for: type)
         }
     }
 
