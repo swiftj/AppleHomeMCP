@@ -8,7 +8,7 @@ This is a fork of [coalsi/HomeMCPBridge](https://github.com/coalsi/HomeMCPBridge
 
 ## Status
 
-Working today: the device, camera and motion tools inherited from upstream, generic characteristic access (`get_accessory`, `read_characteristic`, `write_characteristic`), control of locks, garage doors and alarms, scenes (list, inspect, run, create, edit, delete), televisions (power, input, remote keys, volume), and a change log. Climate, automations, batch control and the event history are planned; their HomeKit-free logic exists and is tested, but is not yet reachable through tools. Packaging as a Claude Desktop extension is not done yet.
+Working today: the device, camera and motion tools inherited from upstream, generic characteristic access (`get_accessory`, `read_characteristic`, `write_characteristic`), control of locks, garage doors and alarms, scenes (list, inspect, run, create, edit, delete), televisions (power, input, remote keys, volume), batch control and batch state, and a change log. Climate, automations and the event history are planned; their HomeKit-free logic exists and is tested, but is not yet reachable through tools. Packaging as a Claude Desktop extension is not done yet.
 
 ## Requirements
 
@@ -77,6 +77,8 @@ This table is generated from the app's tool registry by `scripts/update-tool-doc
 | `set_tv_input` | Control | Switch a television to one of its inputs, by the input's name or identifier from get_tv_state, and read the result back. |
 | `send_tv_key` | Control | Press a remote key on a television: arrow_up, arrow_down, arrow_left, arrow_right, select, back, exit, play_pause, information, rewind, fast_forward, next_track, previous_track. Short forms such as up, ok and info are accepted. A key press cannot be read back. |
 | `set_tv_volume` | Control | Change a television's volume through its speaker: up or down in steps, set to an absolute level where the TV allows it, or mute and unmute. get_tv_state says which of these the TV supports. |
+| `control_devices` | Control | Change many devices in one call and get each outcome. Select with 'ids' or 'devices', or with a 'filter' by room, zone, home and type, and give one 'action' for all; or give 'actions', a list of different device and action pairs. Writes run in parallel and each is read back; one failure does not stop the others. With dry_run, returns the resolved devices and planned writes without sending anything. |
+| `get_devices_state` | Read | The state of many devices in one call, read in parallel: select with 'ids' or 'devices', or with a 'filter' by room, zone, home and type. An unreachable or slow device is still listed, with the values HomeKit has cached. |
 | `get_change_log` | Read | Every write this server has made or refused, newest first: time, tool, device, characteristic, old and new value, result and error. |
 | `list_cameras` | Read | List all HomeKit cameras. |
 | `capture_snapshot` | Read | Capture a snapshot from a HomeKit camera. Returns base64-encoded JPEG image. |

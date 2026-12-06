@@ -30,6 +30,7 @@ enum ToolSupport {
         case let error as SecurityActionError: return MCPToolError(error.message, extra: error.fields)
         case let error as SceneError: return MCPToolError(error.message, extra: error.fields)
         case let error as TVError: return MCPToolError(error.message, extra: error.fields)
+        case let error as BatchError: return MCPToolError(error.message, extra: error.fields)
         default: return MCPToolError(error.localizedDescription)
         }
     }
@@ -90,6 +91,31 @@ enum ToolSupport {
             record(ChangeLogEntry(time: Date(), tool: tool, deviceName: subject, characteristic: detail,
                                   result: attempted ? .failed : .refused, error: translated.message))
             throw translated
+        }
+    }
+
+    /// Records a batch: one entry per characteristic write that was sent, and one per
+    /// device that failed, was unreachable or was skipped.
+    static func recordBatch(tool: String, devices: [[String: Any]]) {
+        for device in devices {
+            let id = device["id"] as? String, name = device["name"] as? String, service = device["service"] as? String
+            let writes = device["writes"] as? [[String: Any]] ?? []
+            if device["status"] as? String == "succeeded", !writes.isEmpty {
+                for write in writes {
+                    record(ChangeLogEntry(time: Date(), tool: tool, deviceID: id, deviceName: name, service: service,
+                                          characteristic: write["characteristic"] as? String,
+                                          oldValue: JSONScalar(any: write["previous"]) ?? .null,
+                                          newValue: JSONScalar(any: write["requested"]) ?? .null, result: .success))
+                }
+            } else {
+                // Only a device that reached the executor carries `action`: a timeout or a
+                // HomeKit error there means it was asked. The rest were stopped while planning.
+                let attempted = device["status"] as? String == "failed" && device["action"] != nil
+                record(ChangeLogEntry(time: Date(), tool: tool, deviceID: id, deviceName: name, service: service,
+                                      characteristic: device["action"] as? String,
+                                      result: attempted ? .failed : .refused,
+                                      error: device["error"] as? String ?? device["message"] as? String))
+            }
         }
     }
 

@@ -437,6 +437,14 @@ Recorded on 6 December 2026 while doing step 0. They correct or sharpen the sect
 - One TV also carries a Lightbulb and a Switch (art brightness and art mode). `list_devices` now reports any accessory with a Television service as type `tv`.
 - The time of the last observed change (design note above) waits for item 10.
 
+### Batch control (item 7), 6 December 2026
+
+- `control_devices` and `get_devices_state` are built on `Core/Batch`. Checked against the real home without changing anything: `get_devices_state` reads the 7 lights fresh in one call, a room filter and explicit ids work, and an id that does not resolve is listed under `failed` while the rest are read.
+- `control_devices` dry runs plan correctly: "lights in one room off" resolves to that room's lights; a room filter without a type plans the devices that can be switched and counts the rest as `ignored`; brightness 250 is refused per device by the device's own range.
+- Zones come from the Home app's zones (`HMHome.zones`). This home's zones were not exercised beyond the "zone not found" refusal.
+- The two design notes above about Secure devices and the 25-device limit no longer apply (decision of 6 December 2026): filters select locks and alarms like anything else, though the named actions (`on`, `off`, `brightness`) only apply where the device has those characteristics.
+- Each write a batch sends is one change-log entry; devices that failed, were unreachable or were skipped get one entry each.
+
 ### Hand tests saved for the end
 
 Nothing below has been run against a real device; John asked to do them together once all code is written.
@@ -445,6 +453,7 @@ Nothing below has been run against a real device; John asked to do them together
 - `control_device` `lock` and `unlock` on the front door; `arm_*` and `disarm` on a security system.
 - `run_scene` on a real scene; create, edit, run and delete a scene and watch it appear and disappear in the Home app.
 - `set_tv_power` off and on for each TV; `send_tv_key` arrows and select; `set_tv_volume` up, down, set, mute and unmute; a TV action added to a scene with `update_scene`.
+- `control_devices`: all lights in one room off and on in one call, with per-device read-back; a list of different device and action pairs; one unreachable device in the selection.
 - No stray window in Mission Control or Cmd-Tab while a client has the server running; reads still work after sleep and screen lock.
 - First launch from Finder still shows the HomeKit permission prompt.
 
