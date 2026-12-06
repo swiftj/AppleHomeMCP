@@ -8,7 +8,7 @@ This is a fork of [coalsi/HomeMCPBridge](https://github.com/coalsi/HomeMCPBridge
 
 ## Status
 
-Working today: the device, camera and motion tools inherited from upstream, generic characteristic access (`get_accessory`, `read_characteristic`, `write_characteristic`), control of locks, garage doors and alarms, scenes (list, inspect, run, create, edit, delete), and a change log. TVs, climate, automations, batch control and the event history are planned; their HomeKit-free logic exists and is tested, but is not yet reachable through tools. Packaging as a Claude Desktop extension is not done yet.
+Working today: the device, camera and motion tools inherited from upstream, generic characteristic access (`get_accessory`, `read_characteristic`, `write_characteristic`), control of locks, garage doors and alarms, scenes (list, inspect, run, create, edit, delete), televisions (power, input, remote keys, volume), and a change log. Climate, automations, batch control and the event history are planned; their HomeKit-free logic exists and is tested, but is not yet reachable through tools. Packaging as a Claude Desktop extension is not done yet.
 
 ## Requirements
 
@@ -71,6 +71,12 @@ This table is generated from the app's tool registry by `scripts/update-tool-doc
 | `create_scene` | Configure | Create a scene from a list of device, characteristic and value entries. Values are validated like write_characteristic before anything is created. With dry_run, returns what would be created. |
 | `update_scene` | Configure | Change a scene: rename it, add or retarget actions ('set'), or remove actions ('remove', by actionId from get_scene or by device and characteristic). Actions not mentioned are left alone. With dry_run, returns what would change. |
 | `delete_scene` | Configure | Delete a user scene. Built-in scenes cannot be deleted. |
+| `list_tvs` | Read | Every television in each home: id, name, room, whether it is reachable, power and current input, from the values HomeKit has cached. |
+| `get_tv_state` | Read | One television's state, read fresh from the device: power, current input, the inputs it offers, the remote keys it accepts, and what its speaker can do (step, absolute volume, mute). |
+| `set_tv_power` | Control | Turn a television on or off, and read the result back. |
+| `set_tv_input` | Control | Switch a television to one of its inputs, by the input's name or identifier from get_tv_state, and read the result back. |
+| `send_tv_key` | Control | Press a remote key on a television: arrow_up, arrow_down, arrow_left, arrow_right, select, back, exit, play_pause, information, rewind, fast_forward, next_track, previous_track. Short forms such as up, ok and info are accepted. A key press cannot be read back. |
+| `set_tv_volume` | Control | Change a television's volume through its speaker: up or down in steps, set to an absolute level where the TV allows it, or mute and unmute. get_tv_state says which of these the TV supports. |
 | `get_change_log` | Read | Every write this server has made or refused, newest first: time, tool, device, characteristic, old and new value, result and error. |
 | `list_cameras` | Read | List all HomeKit cameras. |
 | `capture_snapshot` | Read | Capture a snapshot from a HomeKit camera. Returns base64-encoded JPEG image. |

@@ -20,7 +20,7 @@ Native macOS HomeKit integration for AI assistants via the Model Context Protoco
 | Folder | Contents |
 | --- | --- |
 | `App/` | `AppDelegate`, `HeadlessWindow`, `LaunchResponsibility` |
-| `Core/` | HomeKit-free logic, unit-tested with `swift test`: `MCP`, `Addressing`, `Catalogue`, `Characteristics`, `Scenes`, `Safety` (change log), and (not yet wired to tools) `Batch`, `Climate`, `Recorder` |
+| `Core/` | HomeKit-free logic, unit-tested with `swift test`: `MCP`, `Addressing`, `Catalogue`, `Characteristics`, `Scenes`, `Television`, `Safety` (change log), and (not yet wired to tools) `Batch`, `Climate`, `Recorder` |
 | `MCP/` | `MCPServer` (stdio loop) and `Tools/` (tool definitions) |
 | `HomeKit/` | `HomeKitManager`, `HomeKitAdapters`, `CameraManager`, `DeviceSummary` |
 | `Events/` | `MotionSensorManager`, `ContactSensorManager` |
@@ -37,6 +37,8 @@ Device tools resolve their target with `DeviceSelector` and `DeviceResolver` (`C
 Generic characteristic access (`get_accessory`, `read_characteristic`, `write_characteristic`) lives in `CharacteristicAccess` (`Core/Characteristics`): describe, locate, validate, read with cached fallback, write with read-back. Later control tools should write through it rather than calling HomeKit directly.
 
 Scenes are `SceneAccess` (`Core/Scenes`), backed by `HomeKit/HomeKitSceneAdapters.swift` and exposed in `MCP/Tools/SceneTools.swift`. Changes that are not a single characteristic write go through `ToolSupport.logged` so they reach the change log.
+
+Televisions are `TVAccess` (`Core/Television`), exposed in `MCP/Tools/TVTools.swift`: a TV is any accessory with a Television service; inputs come from its InputSource services and volume from its Speaker service. Every TV write goes through `CharacteristicAccess.write` inside `ToolSupport.audited`.
 
 `Core/Batch`, `Core/Climate` and `Core/Recorder` (SQLite event store) hold tested logic for roadmap items 7, 4 and 10. They are kept on purpose (John, 6 December 2026) though not yet registered as tools or backed by HomeKit adapters.
 

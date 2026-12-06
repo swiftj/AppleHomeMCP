@@ -427,6 +427,16 @@ Recorded on 6 December 2026 while doing step 0. They correct or sharpen the sect
 - 10 of the 20 scenes report no actions at all. Compare them with the Home app: they are either empty there too, or hold actions HomeKit does not hand to third-party apps (the risk listed for items 1 and 3).
 - No opaque (non-characteristic) action was seen in this home, so that path is covered by unit tests only.
 
+### TVs (item 2), 6 December 2026
+
+- The six TV tools are built. Checked against the real home without changing anything: `list_tvs` finds both televisions (Samsung, paired directly, not bridged) and `get_tv_state` reads power, speaker volume, mute and the remote keys.
+- Neither TV publishes an Input Source service, and `ActiveIdentifier` reads 0. `set_tv_input` therefore refuses on them ("has no selectable inputs"); input switching is covered by unit tests only until a TV with inputs is available.
+- Both speakers report `VolumeControlType` absolute with writable `Volume`, `VolumeSelector` and `Mute`, so all five volume actions should apply.
+- Neither TV has `CurrentMediaState`; `get_tv_state` leaves `mediaState` out when it is absent.
+- Some characteristics on each TV do not answer a fresh read (5 on one, 1 on the other); `get_tv_state` then reports `values: cached` and the count.
+- One TV also carries a Lightbulb and a Switch (art brightness and art mode). `list_devices` now reports any accessory with a Television service as type `tv`.
+- The time of the last observed change (design note above) waits for item 10.
+
 ### Hand tests saved for the end
 
 Nothing below has been run against a real device; John asked to do them together once all code is written.
@@ -434,6 +444,7 @@ Nothing below has been run against a real device; John asked to do them together
 - `write_characteristic` and `control_device` on an ordinary device (previous, requested and read-back values).
 - `control_device` `lock` and `unlock` on the front door; `arm_*` and `disarm` on a security system.
 - `run_scene` on a real scene; create, edit, run and delete a scene and watch it appear and disappear in the Home app.
+- `set_tv_power` off and on for each TV; `send_tv_key` arrows and select; `set_tv_volume` up, down, set, mute and unmute; a TV action added to a scene with `update_scene`.
 - No stray window in Mission Control or Cmd-Tab while a client has the server running; reads still work after sleep and screen lock.
 - First launch from Finder still shows the HomeKit permission prompt.
 

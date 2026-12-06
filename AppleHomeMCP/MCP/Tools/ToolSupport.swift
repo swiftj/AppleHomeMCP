@@ -29,6 +29,7 @@ enum ToolSupport {
         case let error as CharacteristicError: return MCPToolError(error.message, extra: error.fields)
         case let error as SecurityActionError: return MCPToolError(error.message, extra: error.fields)
         case let error as SceneError: return MCPToolError(error.message, extra: error.fields)
+        case let error as TVError: return MCPToolError(error.message, extra: error.fields)
         default: return MCPToolError(error.localizedDescription)
         }
     }
@@ -62,7 +63,7 @@ enum ToolSupport {
             let translated = toolError(error)
             // A HomeKit error means the write was attempted; anything else was stopped before the device.
             let attempted = !(error is MCPToolError || error is AddressingError || error is CharacteristicError
-                || error is SecurityActionError || error is SceneError)
+                || error is SecurityActionError || error is SceneError || error is TVError)
             record(ChangeLogEntry(
                 time: Date(), tool: tool,
                 deviceID: arguments["id"] as? String, deviceName: arguments["name"] as? String,

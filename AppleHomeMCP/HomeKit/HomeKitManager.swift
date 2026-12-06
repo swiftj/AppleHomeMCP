@@ -190,6 +190,11 @@ class HomeKitManager: NSObject, HMHomeManagerDelegate {
             }
             if type != "unknown" { break }
         }
+        // A television wins over the lights and switches it may also carry.
+        if let television = HAPCatalogue.service(named: "Television"),
+           accessory.services.contains(where: { HAPUUID.normalize($0.serviceType) == HAPUUID.normalize(television.uuid) }) {
+            type = television.deviceType
+        }
 
         var dict: [String: Any] = [
             "id": accessory.uniqueIdentifier.uuidString,
