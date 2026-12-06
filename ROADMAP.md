@@ -388,12 +388,46 @@ Four assumptions about what HomeKit exposes to a third-party app are unverified,
 
 Decisions to make before step 0:
 
-- [ ] Fork name, bundle identifier and whether the repository is public from the start
-- [ ] Signing route: A (free Personal Team, if it works), B (paid membership) or C (wrapper over HomeClaw)
-- [ ] Whether to keep the Govee and Scrypted plugins or remove them to cut the code in half
-- [ ] Whether Secure control is wanted at all, or the fork should refuse locks, garage doors and alarms outright
+- [x] Fork name: AppleHomeMCP, bundle identifier `com.swiftj.AppleHomeMCP`. Still open: whether the repository is public from the start
+- [x] Signing route: A. The free Personal Team build was granted HomeKit on 6 December 2026
+- [x] Govee and Scrypted plugins removed
+- [x] Secure control is wanted, gated and off by default as in item 9
 - [ ] Event retention period and whether MCPPost stays
 - [ ] Whether to offer the finished work back to upstream as pull requests
+
+## Findings from groundwork
+
+Recorded on 6 December 2026 while doing step 0. They correct or sharpen the sections above.
+
+**Signing and launch**
+
+- Route A works: Xcode issued a Personal Team profile with the HomeKit entitlement for the Mac Catalyst target. The profile expires after 7 days.
+- macOS holds the launching process responsible for HomeKit access. Started by a shell or an MCP client, the app was killed on its first HomeKit call even when correctly signed. The app now re-executes itself with responsibility disclaimed (`App/LaunchResponsibility.swift`), using two system-private functions.
+
+**HomeKit API check on Mac Catalyst** (compiled at the 17.0 deployment target; runtime behaviour not checked)
+
+- Every HomeKit API named in this document compiles on Mac Catalyst.
+- Item 2's premise is out of date: HomeKit names the Television family (`HMServiceTypeTelevision`, `HMServiceTypeInputSource`, Active Identifier, Remote Key, Configured Name, Volume Selector and others) from Mac Catalyst 18.0. At the current 17.0 target they need an availability guard, so the catalogue keeps its own UUID strings.
+- There is no separate Television Speaker type: it shares UUID `113` with Speaker. A TV's speaker has to be recognised by its link to a Television service.
+- `HMTrigger.lastFireDate` is deprecated as "No longer supported" with no replacement. Treat last fire date in items 3 and 10 as possibly missing.
+- For item 3 stage B, create time triggers with `HMTimerTrigger(name:fireDate:recurrence:)` or `HMEventTrigger` with `HMCalendarEvent`; the time-zone initialiser is deprecated.
+- "Fan (v2)" in item 5 is `HMServiceTypeVentilationFan` (UUID `B7`); `HMServiceTypeFan` is the original fan (UUID `40`).
+- A bridged accessory has no property pointing to its bridge; only the bridge lists its bridged accessories (item 6).
+- Manufacturer, model and firmware come from `HMAccessory` properties; the matching characteristic constants are deprecated.
+
+**Upstream bugs found**
+
+- `lock` and `unlock` in `control_device` never worked: the code writes to UUID `20` (Manufacturer) where Lock Target State is `1E`. Left unfixed on purpose until the safety gate (item 9) exists. Reading lock state used the wrong UUID as well and is fixed.
+
+**The real home, as the tools see it**
+
+- 8 device names are shared by more than one accessory, so name-only addressing was picking the wrong device for those.
+- 26 of 56 accessories list as type `unknown` (item 5), and one accessory has more than one controllable service.
+
+**Changes to the groundwork plan**
+
+- Unit tests run with `swift test` against `AppleHomeMCP/Core` (through `Package.swift`), not an XCTest target in the Xcode project, because a test host app cannot launch unsigned.
+- Tool calls are handled concurrently, so replies can arrive out of order; each carries its request id.
 
 ## Kickoff prompt for Claude Code
 

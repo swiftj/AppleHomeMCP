@@ -9,6 +9,12 @@ class MCPServer {
     private let outputLock = NSLock()
 
     init() {
+        let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "1.0"
+        dispatcher = MCPDispatcher(serverName: "AppleHomeMCP", serverVersion: version, registry: Self.makeRegistry())
+    }
+
+    /// Every tool the server offers, in the order `tools/list` returns them.
+    static func makeRegistry() -> MCPToolRegistry {
         let registry = MCPToolRegistry()
         do {
             try registry.register(DeviceTools.all)
@@ -17,9 +23,17 @@ class MCPServer {
         } catch {
             fatalError("Tool registration failed: \(error)")
         }
+        return registry
+    }
 
-        let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "1.0"
-        dispatcher = MCPDispatcher(serverName: "AppleHomeMCP", serverVersion: version, registry: registry)
+    /// The tool list as a Markdown table, for the README (see scripts/update-tool-docs.py).
+    static func toolsMarkdown() -> String {
+        var lines = ["| Tool | Risk tier | Description |", "| --- | --- | --- |"]
+        for tool in makeRegistry().tools {
+            let description = tool.description.replacingOccurrences(of: "|", with: "\\|")
+            lines.append("| `\(tool.name)` | \(tool.riskTier.rawValue.capitalized) | \(description) |")
+        }
+        return lines.joined(separator: "\n")
     }
 
     /// Blocks the calling thread until stdin closes. Each message is handled in its

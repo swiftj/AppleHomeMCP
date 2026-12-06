@@ -16,6 +16,13 @@ import AppKit
 
 // MARK: - Main
 
+// Prints the tool table for the README and exits. Touches neither HomeKit nor the UI,
+// so it also works in an unsigned build.
+if CommandLine.arguments.contains("--tools-markdown") {
+    print(MCPServer.toolsMarkdown())
+    exit(0)
+}
+
 // Must run before anything touches HomeKit.
 LaunchResponsibility.disclaimIfNeeded()
 

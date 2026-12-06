@@ -8,7 +8,7 @@ This is a fork of [coalsi/HomeMCPBridge](https://github.com/coalsi/HomeMCPBridge
 
 ## Status
 
-Groundwork is in progress. The app currently offers the 11 HomeKit tools inherited from upstream. Scenes, TVs, climate, automations, batch control, the safety gate and the event log are planned and not yet built.
+Groundwork is in progress. The app currently offers the 11 HomeKit tools inherited from upstream, now served from a tool registry with device addressing by id, room and home. Scenes, TVs, climate, automations, batch control, the safety gate and the event log are planned and not yet built.
 
 ## Requirements
 
@@ -52,33 +52,27 @@ The Settings tab in the app shows this snippet with the path of the running copy
 
 ## MCP tools
 
-### Devices
+This table is generated from the app's tool registry by `scripts/update-tool-docs.py`; do not edit it by hand.
 
-| Tool | Purpose |
-| --- | --- |
-| `list_devices` | All HomeKit accessories with room, type and reachability |
-| `get_device_state` | Current state of a device, by name |
-| `control_device` | `on`, `off`, `toggle`, `brightness`, `color`, `lock`, `unlock`, `open`, `close` |
-| `list_rooms` | All rooms in all homes |
-| `list_homes` | All homes |
+<!-- tools:start -->
+| Tool | Risk tier | Description |
+| --- | --- | --- |
+| `list_devices` | Read | List all HomeKit devices with their ids, names, rooms, types, source, and reachability status. Devices with several controllable services also list them under 'services'. |
+| `list_rooms` | Read | List all rooms in all HomeKit homes. |
+| `get_device_state` | Read | Get the current state of a HomeKit device (on/off, brightness, color, etc.). Address it by id, or by name with optional room and home. An ambiguous name returns the candidates. |
+| `control_device` | Secure | Control a HomeKit device. Address it by id, or by name with optional room and home. Actions: on, off, toggle, brightness (0-100), color ({hue, saturation}), lock, unlock, open, close. |
+| `list_homes` | Read | List all HomeKit homes configured on this Mac. |
+| `list_cameras` | Read | List all HomeKit cameras. |
+| `capture_snapshot` | Read | Capture a snapshot from a HomeKit camera. Returns base64-encoded JPEG image. |
+| `list_motion_sensors` | Read | List all motion sensors, occupancy sensors, and doorbells in HomeKit. |
+| `get_motion_state` | Read | Get the current motion detection state of a sensor. |
+| `subscribe_events` | Read | Enable motion event buffering. Events will be stored and can be retrieved with get_pending_events. |
+| `get_pending_events` | Read | Get buffered motion/doorbell events. Use this to poll for new motion events. |
+<!-- tools:end -->
 
-Controllable service types today: lightbulb, switch, outlet, fan, garage door and lock.
+Device tools take `id` (from `list_devices`), or `name` with optional `room` and `home`. A name that matches more than one device returns the candidates instead of picking one. A device with several controllable services lists them under `services` in `list_devices`, and one is chosen with the `service` argument.
 
-### Cameras
-
-| Tool | Purpose |
-| --- | --- |
-| `list_cameras` | All HomeKit cameras |
-| `capture_snapshot` | Snapshot from a camera, as base64 JPEG |
-
-### Motion and events
-
-| Tool | Purpose |
-| --- | --- |
-| `list_motion_sensors` | Motion sensors, occupancy sensors and doorbells |
-| `get_motion_state` | Current motion state of a sensor |
-| `subscribe_events` | Start buffering motion and contact events |
-| `get_pending_events` | Poll buffered motion, doorbell and contact events |
+Controllable service types today: lightbulb, switch, outlet, fan, garage door and lock. Failed calls come back with `isError: true` and a JSON body containing `error` and `success: false`.
 
 ## MCPPost (event broadcasting)
 

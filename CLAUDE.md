@@ -20,19 +20,19 @@ Native macOS HomeKit integration for AI assistants via the Model Context Protoco
 | --- | --- |
 | `App/` | `AppDelegate`, `SceneDelegate`, `LaunchResponsibility` |
 | `Core/` | HomeKit-free logic, unit-tested with `swift test` |
-| `MCP/` | `MCPServer`: tool list and dispatch |
-| `HomeKit/` | `HomeKitManager`, `CameraManager`, `DeviceSummary` |
+| `MCP/` | `MCPServer` (stdio loop) and `Tools/` (tool definitions) |
+| `HomeKit/` | `HomeKitManager`, `HomeKitAdapters`, `CameraManager`, `DeviceSummary` |
 | `Events/` | `MotionSensorManager`, `ContactSensorManager`, `MCPPostManager` |
 | `UI/` | View controllers, sidebar, `MenuBarManager`, `AppKitBridge` |
 | `Support/` | `ActivityLog`, `SettingsManager` |
 
-`main.swift` holds only the `UIApplicationMain` call. The project uses a folder-synchronized group: new files under `AppleHomeMCP/` join the target automatically, and `Info.plist` and the entitlements file are excluded from it in `project.pbxproj`.
+`main.swift` holds only launch handling and the `UIApplicationMain` call. The project uses a folder-synchronized group: new files under `AppleHomeMCP/` join the target automatically.
 
 ## MCP Tools
 
-- `list_devices`, `get_device_state`, `control_device`, `list_rooms`, `list_homes`
-- `list_cameras`, `capture_snapshot`
-- `list_motion_sensors`, `get_motion_state`, `subscribe_events`, `get_pending_events`
+Tools are `MCPTool` values registered in `MCPServer.makeRegistry()` and defined in `AppleHomeMCP/MCP/Tools/`. Each has a name, description, JSON schema, risk tier, timeout and async handler; failures are thrown (`MCPToolError`) and reach the client as `isError` results. The README's tool table is generated from the registry: after adding or changing a tool, build and run `scripts/update-tool-docs.py`.
+
+Device tools resolve their target with `DeviceSelector` and `DeviceResolver` (`Core/Addressing`) through the adapters in `HomeKit/HomeKitAdapters.swift`. Service and characteristic names, enum labels and write risk tiers come from `HAPCatalogue` (`Core/Catalogue`).
 
 ## MCPPost
 
@@ -58,11 +58,14 @@ scripts/smoke.py
 - `scripts/smoke.py` only calls read-only tools. Keep it that way.
 - Signing currently uses a free Personal Team, whose profiles expire after 7 days; rebuild when the app stops launching.
 
+Known upstream bug, deliberately not fixed yet: `HomeKitManager.setLock` writes to the wrong characteristic UUID (0x20, Manufacturer; LockTargetState is 0x1E), so `lock`/`unlock` fail. Fix it together with the safety gate (roadmap item 9), not before.
+
 Three compiler warnings predate the fork: `NSLock` use in an async context in `CameraManager.swift`, and an unmutated `var` in `SetupViewController.swift`.
 
 ## Key Files
 
-- `AppleHomeMCP/MCP/MCPServer.swift` - tool definitions and dispatch
+- `AppleHomeMCP/MCP/Tools/` - tool definitions
+- `AppleHomeMCP/Core/` - registry, dispatcher, addressing, characteristic catalogue
 - `AppleHomeMCP/HomeKit/HomeKitManager.swift` - device listing, state and control
 - `AppleHomeMCP/AppleHomeMCP.entitlements` - HomeKit entitlement
 - `AppleHomeMCP/Info.plist` - app configuration
