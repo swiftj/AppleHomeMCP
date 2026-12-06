@@ -42,15 +42,13 @@ struct BatchPlan {
     /// out (a sensor in a room being switched off). Counted, not listed.
     let ignored: Int
     let dryRun: Bool
-    let limit: Int
 
-    fileprivate init(steps: [Step], skipped: [BatchSkipped], failed: [Failure], ignored: Int, dryRun: Bool, limit: Int) {
+    fileprivate init(steps: [Step], skipped: [BatchSkipped], failed: [Failure], ignored: Int, dryRun: Bool) {
         self.steps = steps
         self.skipped = skipped
         self.failed = failed
         self.ignored = ignored
         self.dryRun = dryRun
-        self.limit = limit
     }
 
     /// The planned writes, one row per characteristic: device, service, characteristic, value.
@@ -71,7 +69,6 @@ struct BatchPlan {
         [
             "dryRun": dryRun,
             "count": steps.count,
-            "limit": limit,
             "writes": plannedWrites,
             "skipped": skipped.map(\.dictionary),
             "failed": failed.map(\.dictionary),
@@ -83,20 +80,14 @@ struct BatchPlan {
 /// Selection + action → plan. Nothing here touches a device.
 @MainActor
 enum BatchPlanner {
-    /// How many devices a filter may match before a dry run is required.
-    nonisolated static let defaultLimit = 25
-
     /// - Parameters:
     ///   - action: The action for `.devices` and `.filter` selections. Ignored for
     ///     `.pairs`, where each pair carries its own.
-    ///   - limit: A filter that plans writes to more devices than this is refused
-    ///     with `BatchError.overLimit` unless `dryRun` is set.
     ///   - dryRun: Marks the plan as not executable; `BatchExecutor` refuses it.
     ///
-    /// Throws when the call as a whole is wrong (unknown action, unknown room, over the
-    /// limit). A problem with one device becomes an entry in `failed` or `skipped`.
+    /// Throws when the call as a whole is wrong (unknown action, unknown room). A problem with one device becomes an entry in `failed` or `skipped`.
     static func plan(_ selection: BatchSelection, action: BatchAction? = nil, homes: [HomeModel],
-                     limit: Int = defaultLimit, dryRun: Bool = false,
+                     dryRun: Bool = false,
                      zoneRooms: BatchResolver.ZoneLookup? = nil) throws -> BatchPlan {
         var builder = Builder(resolver: BatchResolver(homes: homes, zoneRooms: zoneRooms))
 
@@ -112,16 +103,13 @@ enum BatchPlanner {
             for target in try builder.resolver.targets(matching: filter) {
                 builder.add(target, action: action, listUnsupported: filter.type != nil)
             }
-            if builder.steps.count > limit, !dryRun {
-                throw BatchError.overLimit(count: builder.steps.count, limit: limit)
-            }
 
         case .pairs(let pairs):
             for pair in pairs { builder.add(pair.device, action: pair.action, allowRepeats: true) }
         }
 
         return BatchPlan(steps: builder.steps, skipped: builder.skipped, failed: builder.failed,
-                         ignored: builder.ignored, dryRun: dryRun, limit: limit)
+                         ignored: builder.ignored, dryRun: dryRun)
     }
 
     @MainActor

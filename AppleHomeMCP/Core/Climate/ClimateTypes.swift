@@ -65,22 +65,6 @@ enum ClimateMode: String, CaseIterable {
     case manual
 }
 
-/// A value outside this range is refused before it reaches a thermostat, so a
-/// mistyped setpoint cannot ask for 35 °C. Supplied by the caller (the safety settings).
-struct ClimateSafeRange: Equatable {
-    let minimumCelsius: Double
-    let maximumCelsius: Double
-
-    init(minimumCelsius: Double, maximumCelsius: Double) {
-        self.minimumCelsius = min(minimumCelsius, maximumCelsius)
-        self.maximumCelsius = max(minimumCelsius, maximumCelsius)
-    }
-
-    func contains(_ celsius: Double) -> Bool {
-        celsius >= minimumCelsius - 0.0001 && celsius <= maximumCelsius + 0.0001
-    }
-}
-
 /// The fields of a `set_climate` call. Nil means "leave alone".
 struct ClimateRequest: Equatable {
     var mode: ClimateMode?
@@ -168,7 +152,6 @@ enum ClimateError: Error, LocalizedError {
     /// The service type has no such mode (a thermostat cannot `humidify`).
     case unsupportedMode(mode: String, service: String, available: [String])
     /// A temperature outside the caller's safe range. Values are Celsius.
-    case outsideSafeRange(field: String, value: Double, range: ClimateSafeRange, unit: ClimateUnit)
     /// The device's own range, step or valid values rejected the value. `fields`
     /// carries `nearest`, `minimum`, `maximum`, `step` or `validValues` where known.
     case invalidValue(field: String, reason: String, fields: [String: Any])
@@ -181,12 +164,6 @@ enum ClimateError: Error, LocalizedError {
             return "Invalid '\(field)': \(reason)"
         case .unsupportedMode(let mode, let service, _):
             return "A \(service) has no '\(mode)' mode"
-        case .outsideSafeRange(let field, let value, let range, let unit):
-            let shown: (Double) -> String = { celsius in
-                let temperature = ClimateTemperature(celsius: celsius)
-                return unit == .fahrenheit ? "\(temperature.fahrenheit) °F" : "\(temperature.celsius) °C"
-            }
-            return "\(field) \(shown(value)) is outside the safe range \(shown(range.minimumCelsius)) to \(shown(range.maximumCelsius))"
         case .invalidValue(let field, let reason, _):
             return "Invalid \(field): \(reason)"
         }
@@ -200,17 +177,6 @@ enum ClimateError: Error, LocalizedError {
             return ["field": field]
         case .unsupportedMode(_, _, let available):
             return ["field": "mode", "modes": available]
-        case .outsideSafeRange(let field, let value, let range, _):
-            let minimum = ClimateTemperature(celsius: range.minimumCelsius)
-            let maximum = ClimateTemperature(celsius: range.maximumCelsius)
-            return [
-                "field": field,
-                "value": ClimateTemperature(celsius: value).dictionary,
-                "safeRange": [
-                    "minimum": minimum.celsius, "maximum": maximum.celsius, "unit": ClimateUnit.celsius.rawValue,
-                    "minimumFahrenheit": minimum.fahrenheit, "maximumFahrenheit": maximum.fahrenheit
-                ] as [String: Any]
-            ]
         case .invalidValue(let field, _, let fields):
             return fields.merging(["field": field]) { _, new in new }
         }

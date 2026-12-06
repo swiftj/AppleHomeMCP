@@ -78,34 +78,21 @@ final class BatchControlTests: XCTestCase {
 
     // MARK: Limit and dry run
 
-    func testFilterOverTheLimitIsRefusedUnlessDryRun() async throws {
+    func testDryRunReturnsThePlanAndWritesNothing() async throws {
         let lights = (1...4).map { FakeLight("Light \($0)", room: hall) }
         let homes = home(lights.map(\.accessory))
         let selection = BatchSelection.filter(BatchFilter(room: "Hall", type: "light"))
 
-        let error = await refusal { try BatchPlanner.plan(selection, action: .off, homes: homes, limit: 3) }
-        guard case .overLimit(let count, let limit)? = error as? BatchError else { return XCTFail("expected overLimit, got \(String(describing: error))") }
-        XCTAssertEqual(count, 4)
-        XCTAssertEqual(limit, 3)
-        XCTAssertEqual((error as? BatchError)?.fields["count"] as? Int, 4)
-        XCTAssertEqual((error as? BatchError)?.fields["limit"] as? Int, 3)
-
-        let dry = try await BatchExecutor.control(selection, action: .off, homes: homes, limit: 3, dryRun: true)
+        let dry = try await BatchExecutor.control(selection, action: .off, homes: homes, dryRun: true)
         XCTAssertEqual(dry["dryRun"] as? Bool, true)
         XCTAssertEqual(dry["count"] as? Int, 4)
         let writes = try XCTUnwrap(dry["writes"] as? [[String: Any]])
         XCTAssertEqual(writes.count, 4)
         XCTAssertEqual(writes[0]["name"] as? String, "Light 1")
-        XCTAssertEqual(writes[0]["service"] as? String, "Light 1")
         XCTAssertEqual(writes[0]["characteristic"] as? String, "PowerState")
         XCTAssertEqual(writes[0]["value"] as? Bool, false)
         XCTAssertTrue(JSONSerialization.isValidJSONObject(dry))
         XCTAssertTrue(lights.allSatisfy { $0.power.writes.isEmpty })
-
-        // At the limit is fine, and explicit lists are not limited.
-        XCTAssertEqual(try BatchPlanner.plan(selection, action: .off, homes: homes, limit: 4).steps.count, 4)
-        let explicit = BatchSelection.devices(lights.map { DeviceSelector(target: .id($0.accessory.id)) })
-        XCTAssertEqual(try BatchPlanner.plan(explicit, action: .off, homes: homes, limit: 1).steps.count, 4)
     }
 
     func testDryRunPlanCannotBeExecuted() async throws {

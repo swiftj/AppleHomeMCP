@@ -225,13 +225,9 @@ enum ClimateControl {
     /// Works out the writes for the fields that were passed. Nothing is sent.
     ///
     /// A field the device has no characteristic for is listed in `missing` and the rest
-    /// still plan. A value the device or the safe range rejects throws, so a call with
+    /// still plan. A value the device rejects throws, so a call with
     /// one bad value writes nothing at all.
-    ///
-    /// - Parameter safeRange: Applied to the target temperature and both thresholds,
-    ///   in Celsius, after unit conversion.
-    static func plan(set request: ClimateRequest, on target: ClimateDevice,
-                     safeRange: ClimateSafeRange? = nil) throws -> ClimatePlan {
+    static func plan(set request: ClimateRequest, on target: ClimateDevice) throws -> ClimatePlan {
         guard !request.isEmpty else { throw ClimateError.nothingToSet }
         let unit = request.unit ?? target.displayUnit
         let serviceName = target.kind.serviceName
@@ -312,12 +308,6 @@ enum ClimateControl {
             let metadata = characteristic.metadata
             var celsius = unit == .fahrenheit ? ClimateUnit.celsius(fromFahrenheit: input) : input
 
-            // A Fahrenheit value almost never lands on a Celsius step, so it is allowed
-            // half a step of slack here and is checked again once rounded.
-            let slack = unit == .fahrenheit ? (metadata?.step ?? 0.1) / 2 : 0
-            if let safeRange, celsius < safeRange.minimumCelsius - slack || celsius > safeRange.maximumCelsius + slack {
-                throw ClimateError.outsideSafeRange(field: field, value: celsius, range: safeRange, unit: unit)
-            }
 
             var detail: [String: Any] = ["requested": input, "unit": unit.rawValue]
             var write: ClimatePlan.Write?
@@ -338,9 +328,6 @@ enum ClimateControl {
             }
             guard let planned = write else { return }
 
-            if let safeRange, !safeRange.contains(celsius) {
-                throw ClimateError.outsideSafeRange(field: field, value: celsius, range: safeRange, unit: unit)
-            }
             detail.merge(ClimateTemperature(celsius: celsius).dictionary) { _, new in new }
             writes.append(ClimatePlan.Write(field: field, characteristic: planned.characteristic, value: planned.value,
                                             json: planned.json, detail: detail))
@@ -425,8 +412,7 @@ enum ClimateControl {
     }
 
     /// Plans and executes in one step, as the tool result body.
-    static func set(_ request: ClimateRequest, on target: ClimateDevice,
-                    safeRange: ClimateSafeRange? = nil) async throws -> [String: Any] {
-        await execute(try plan(set: request, on: target, safeRange: safeRange)).dictionary
+    static func set(_ request: ClimateRequest, on target: ClimateDevice) async throws -> [String: Any] {
+        await execute(try plan(set: request, on: target)).dictionary
     }
 }

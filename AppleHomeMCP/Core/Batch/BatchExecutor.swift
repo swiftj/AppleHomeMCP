@@ -97,10 +97,10 @@ enum BatchExecutor {
     /// Plans and, unless `dryRun`, executes. Returns the plan for a dry run and the
     /// per-device results otherwise, as the tool result body.
     static func control(_ selection: BatchSelection, action: BatchAction? = nil, homes: [HomeModel],
-                        limit: Int = BatchPlanner.defaultLimit, dryRun: Bool = false,
+                        dryRun: Bool = false,
                         timeout: TimeInterval = defaultTimeout,
                         zoneRooms: BatchResolver.ZoneLookup? = nil) async throws -> [String: Any] {
-        let plan = try BatchPlanner.plan(selection, action: action, homes: homes, limit: limit,
+        let plan = try BatchPlanner.plan(selection, action: action, homes: homes,
                                          dryRun: dryRun, zoneRooms: zoneRooms)
         if dryRun { return plan.dictionary }
         var result = try await run(plan, timeout: timeout).dictionary

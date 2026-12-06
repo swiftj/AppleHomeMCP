@@ -14,8 +14,6 @@ enum BatchError: Error, LocalizedError {
     /// A filter named a zone but no zone lookup is wired in.
     case zonesNotSupported
     case zoneNotFound(zone: String)
-    /// A filter matched more devices than the limit and the call was not a dry run.
-    case overLimit(count: Int, limit: Int)
     /// A plan made as a dry run was handed to the executor.
     case dryRunPlan
 
@@ -37,8 +35,6 @@ enum BatchError: Error, LocalizedError {
             return "Filtering by zone is not supported yet. Filter by room or home instead"
         case .zoneNotFound(let zone):
             return "Zone not found: \(zone)"
-        case .overLimit(let count, let limit):
-            return "The filter matches \(count) devices, more than the limit of \(limit). Run it with dry_run first, or narrow the filter"
         case .dryRunPlan:
             return "A dry-run plan cannot be executed. Plan again without dry_run"
         }
@@ -50,8 +46,6 @@ enum BatchError: Error, LocalizedError {
             return ["actions": available]
         case .unknownType(_, let available):
             return ["types": available]
-        case .overLimit(let count, let limit):
-            return ["count": count, "limit": limit, "dryRunRequired": true]
         case .invalidSelection, .missingAction, .missingValue, .missingCharacteristic,
              .zonesNotSupported, .zoneNotFound, .dryRunPlan:
             return [:]

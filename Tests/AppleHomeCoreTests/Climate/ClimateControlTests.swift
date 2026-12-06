@@ -228,43 +228,6 @@ final class ClimateControlTests: XCTestCase {
         XCTAssertTrue(reason.contains("50.0 to 100.4 °F"), reason)
     }
 
-    func testValuesOutsideTheSafeRangeAreRefusedWithTheRange() async throws {
-        let thermostat = try thermostat()
-        let safe = ClimateSafeRange(minimumCelsius: 16, maximumCelsius: 28)
-
-        var error = refusal { try ClimateControl.plan(set: ClimateRequest(mode: .heat, targetTemperature: 35, unit: .celsius), on: thermostat.device, safeRange: safe) }
-        guard case .outsideSafeRange(let field, let value, let range, _)? = error else { return XCTFail("expected outsideSafeRange") }
-        XCTAssertEqual(field, "target_temperature")
-        XCTAssertEqual(value, 35)
-        XCTAssertEqual(range, safe)
-        let reported = try XCTUnwrap(error?.fields["safeRange"] as? [String: Any])
-        XCTAssertEqual(reported["minimum"] as? Double, 16)
-        XCTAssertEqual(reported["maximum"] as? Double, 28)
-        XCTAssertEqual(reported["maximumFahrenheit"] as? Double, 82.4)
-        XCTAssertEqual(error?.message, "target_temperature 35.0 °C is outside the safe range 16.0 °C to 28.0 °C")
-        XCTAssertTrue(JSONSerialization.isValidJSONObject(error?.fields ?? [:]))
-
-        error = refusal { try ClimateControl.plan(set: ClimateRequest(coolingThreshold: 95, unit: .fahrenheit), on: thermostat.device, safeRange: safe) }
-        guard case .outsideSafeRange(let coolingField, _, _, .fahrenheit)? = error else { return XCTFail("expected outsideSafeRange") }
-        XCTAssertEqual(coolingField, "cooling_threshold")
-
-        error = refusal { try ClimateControl.plan(set: ClimateRequest(heatingThreshold: 12, unit: .celsius), on: thermostat.device, safeRange: safe) }
-        guard case .outsideSafeRange? = error else { return XCTFail("expected outsideSafeRange") }
-
-        // The whole call is refused: the mode that came with the bad setpoint is not written either.
-        let refused = await { () -> Error? in
-            do { _ = try await ClimateControl.set(ClimateRequest(mode: .cool, targetTemperature: 35, unit: .celsius), on: thermostat.device, safeRange: safe); return nil }
-            catch { return error }
-        }()
-        XCTAssertNotNil(refused)
-        XCTAssertTrue(thermostat.mode.writes.isEmpty)
-        XCTAssertTrue(thermostat.target.writes.isEmpty)
-
-        // The edges are allowed, and so is 82 °F, which rounds to 28 °C from just below.
-        XCTAssertNoThrow(try ClimateControl.plan(set: ClimateRequest(targetTemperature: 28, unit: .celsius), on: thermostat.device, safeRange: safe))
-        XCTAssertEqual(try ClimateControl.plan(set: ClimateRequest(targetTemperature: 82, unit: .fahrenheit), on: thermostat.device, safeRange: safe).writes[0].value as? Double, 28)
-    }
-
     // MARK: Planning other fields
 
     func testFieldsTheDeviceLacksAreReportedAndTheRestStillPlan() async throws {

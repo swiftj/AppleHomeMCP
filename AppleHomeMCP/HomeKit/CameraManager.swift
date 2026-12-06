@@ -91,16 +91,18 @@ class CameraManager: NSObject, HMCameraSnapshotControlDelegate, @unchecked Senda
         if let error = error {
             continuation.resume(throwing: error)
         } else if let snapshot = snapshot {
-            // HMCameraSnapshot provides image via aspectRatio, we need to get actual data
-            // The snapshot is actually stored as a file URL we need to read
-            if let source = snapshot.value(forKey: "source") as? HMCameraSource,
-               let streamURL = source.value(forKey: "streamURL") as? URL,
-               let imageData = try? Data(contentsOf: streamURL) {
+            // HomeKit's public API gives a snapshot no image data, only something an
+            // HMCameraView can show. Upstream reached for private keys here; asking for
+            // one that does not exist raises and takes the whole server down, so check first.
+            let sourceKey = "source", urlKey = "streamURL"
+            if snapshot.responds(to: NSSelectorFromString(sourceKey)),
+               let source = snapshot.value(forKey: sourceKey) as? NSObject,
+               source.responds(to: NSSelectorFromString(urlKey)),
+               let url = source.value(forKey: urlKey) as? URL,
+               let imageData = try? Data(contentsOf: url) {
                 continuation.resume(returning: imageData)
             } else {
-                // Fallback: snapshot doesn't provide direct data access in HomeKit
-                // We return an error since HomeKit camera snapshots require the Home app
-                continuation.resume(throwing: CameraError.snapshotNotSupported)
+                continuation.resume(throwing: CameraError.snapshotUnreadable)
             }
         } else {
             continuation.resume(throwing: CameraError.noImageData)
@@ -125,6 +127,7 @@ enum CameraError: Error, LocalizedError {
     case cameraNotFound(String)
     case cameraNotReachable
     case snapshotNotSupported
+    case snapshotUnreadable
     case noImageData
     case timeout
 
@@ -133,6 +136,7 @@ enum CameraError: Error, LocalizedError {
         case .cameraNotFound(let name): return "Camera not found: \(name)"
         case .cameraNotReachable: return "Camera is not reachable"
         case .snapshotNotSupported: return "Camera does not support snapshots"
+        case .snapshotUnreadable: return "The snapshot was taken, but HomeKit gives this app no way to read its image data"
         case .noImageData: return "No image data received"
         case .timeout: return "Snapshot request timed out"
         }

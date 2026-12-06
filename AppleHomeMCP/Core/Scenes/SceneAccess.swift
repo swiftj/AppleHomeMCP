@@ -107,14 +107,6 @@ enum SceneAccess {
         } ? .secure : .control
     }
 
-    /// The scene's Secure writes, described as in `describe` but without current values.
-    static func secureActions(in scene: SceneModel) -> [[String: Any]] {
-        ordered(scene.actions).compactMap { action in
-            guard let write = action.write, writeTier(of: write) >= .secure else { return nil }
-            return entry(for: action)
-        }
-    }
-
     // MARK: - Describing
 
     /// The diagnostic view of a scene: each action with its accessory, room, service,
