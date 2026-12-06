@@ -20,7 +20,7 @@ Native macOS HomeKit integration for AI assistants via the Model Context Protoco
 | Folder | Contents |
 | --- | --- |
 | `App/` | `AppDelegate`, `HeadlessWindow`, `LaunchResponsibility` |
-| `Core/` | HomeKit-free logic, unit-tested with `swift test`: `MCP`, `Addressing`, `Catalogue`, `Characteristics`, `Devices`, `Scenes`, `Automations`, `Television`, `Batch`, `Climate`, `Recorder`, `Safety` (change log) |
+| `Core/` | HomeKit-free logic, unit-tested with `swift test`: `MCP`, `Addressing`, `Catalogue`, `Characteristics`, `Devices`, `Scenes`, `Automations`, `Television`, `Batch`, `Climate`, `Housekeeping`, `Recorder`, `Safety` (change log) |
 | `MCP/` | `MCPServer` (stdio loop) and `Tools/` (tool definitions) |
 | `HomeKit/` | `HomeKitManager`, `HomeKitAdapters`, `HomeKitSceneAdapters`, `CameraManager` |
 | `Events/` | `HomeRecorder` (delegate of every home and accessory; writes the event database) |
@@ -47,6 +47,8 @@ Device listing, state and single-device control are `DeviceListing` and `DeviceC
 Batch control is `Core/Batch` (selection, planner, executor, state), exposed in `MCP/Tools/BatchTools.swift`; zones come from `HMHome.zones` and each write is recorded with `ToolSupport.recordBatch`.
 
 Climate is `ClimateControl` (`Core/Climate`), exposed in `MCP/Tools/ClimateTools.swift`; each field written is recorded with `ToolSupport.recordFields`.
+
+Renaming and reorganising are `Housekeeping` (`Core/Housekeeping`), backed by `HomeKit/HomeKitHousekeepingAdapters.swift` and exposed in `MCP/Tools/HousekeepingTools.swift`: each change is made into a `HousekeepingPlan` (preview for dry runs, `detail` for the change log, `apply`). Deleting a non-empty room is allowed and reports what moves.
 
 Event history is `Core/Recorder` (`EventStore`, SQLite at `~/Library/Application Support/AppleHomeMCP/events.sqlite`, 30-day retention) fed by `Events/HomeRecorder.swift` and read by `MCP/Tools/EventTools.swift`. `HomeRecorder` is the only delegate of homes and accessories: do not set another. Every write goes through `HKCharacteristic.write`, which records it as `self`; changes HomeKit reports are `external`. Only one process records (a `flock` on `recorder.lock`); a second copy of the app reads the same database.
 

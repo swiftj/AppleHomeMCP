@@ -8,7 +8,7 @@ This is a fork of [coalsi/HomeMCPBridge](https://github.com/coalsi/HomeMCPBridge
 
 ## Status
 
-Working today: device listing, state and control for every common HomeKit device type (lights, switches, outlets, locks, garage doors, doors, windows and blinds, fans, security systems, valves, speakers, sensors, battery), generic characteristic access (`get_accessory`, `read_characteristic`, `write_characteristic`), scenes (list, inspect, run, create, edit, delete), automations (list, inspect, enable and disable, create, delete), televisions, climate, batch control and batch state, cameras, an event history of every change in the home (recorded while the app runs), and a change log. Housekeeping (renaming, rooms, zones, groups) is planned. Packaging as a Claude Desktop extension is not done yet.
+Working today: device listing, state and control for every common HomeKit device type (lights, switches, outlets, locks, garage doors, doors, windows and blinds, fans, security systems, valves, speakers, sensors, battery), generic characteristic access (`get_accessory`, `read_characteristic`, `write_characteristic`), scenes (list, inspect, run, create, edit, delete), automations (list, inspect, enable and disable, create, delete), televisions, climate, batch control and batch state, cameras, housekeeping (renaming and moving devices; rooms, zones and service groups), an event history of every change in the home (recorded while the app runs), and a change log. Packaging as a Claude Desktop extension is not done yet.
 
 ## Requirements
 
@@ -76,6 +76,13 @@ This table is generated from the app's tool registry by `scripts/update-tool-doc
 | `set_automation_enabled` | Configure | Enable or disable an automation, and report its state before and after. |
 | `create_automation` | Configure | Create an automation that runs one or more existing scenes at a time of day, at sunrise or sunset (with an offset), or when a device value changes to a given value. Everything is validated before anything is created. With dry_run, returns what would be created. Automations triggered by people arriving or leaving cannot be created here. |
 | `delete_automation` | Configure | Delete an automation. The scenes it ran are kept, except one the automation owned itself. |
+| `rename_device` | Configure | Rename an accessory, or one of its services when 'service' is given. Returns the old and new names. Siri and anything that refers to the device by name follow the new name; ids do not change. |
+| `move_device` | Configure | Move an accessory to another room of its home. Returns the old and new rooms. 'default' as the room means the home's default room. |
+| `manage_room` | Configure | Create, rename or delete a room. Deleting a room moves its accessories to the home's default room and takes it out of its zones; the result (and a dry run) says how many accessories move and which. |
+| `list_zones` | Read | Every zone (a named set of rooms, such as Upstairs) in each home, with its rooms. |
+| `manage_zone` | Configure | Create a zone (optionally with rooms), rename or delete one, or add and remove rooms. Deleting a zone leaves its rooms and devices alone. |
+| `list_groups` | Read | Every service group (services controlled as one in the Home app) in each home, with its services, their devices and rooms. |
+| `manage_group` | Configure | Create a service group (optionally with services), rename or delete one, or add and remove services. Each service is given as a device (id, or name with optional room) and, when the device has several services, 'service'. Deleting a group leaves its devices alone. |
 | `list_tvs` | Read | Every television in each home: id, name, room, whether it is reachable, power and current input, from the values HomeKit has cached. |
 | `get_tv_state` | Read | One television's state, read fresh from the device: power, current input, the inputs it offers, the remote keys it accepts, and what its speaker can do (step, absolute volume, mute). |
 | `set_tv_power` | Control | Turn a television on or off, and read the result back. |

@@ -17,12 +17,13 @@ EXPECTED_TOOLS = {
     "get_climate_state", "set_climate",
     "list_scenes", "get_scene", "run_scene", "create_scene", "update_scene", "delete_scene",
     "list_automations", "get_automation", "set_automation_enabled", "create_automation", "delete_automation",
+    "rename_device", "move_device", "manage_room", "list_zones", "manage_zone", "list_groups", "manage_group",
     "list_tvs", "get_tv_state", "set_tv_power", "set_tv_input", "send_tv_key", "set_tv_volume",
     "list_cameras", "capture_snapshot",
     "get_events", "get_device_history", "get_recorder_status",
     "list_motion_sensors", "get_motion_state", "subscribe_events", "get_pending_events",
 }
-READ_ONLY_CALLS = ["list_homes", "list_rooms", "list_devices", "list_cameras", "list_motion_sensors", "list_scenes", "list_automations", "list_tvs", "get_events"]
+READ_ONLY_CALLS = ["list_homes", "list_rooms", "list_devices", "list_cameras", "list_motion_sensors", "list_scenes", "list_automations", "list_zones", "list_groups", "list_tvs", "get_events"]
 TIMEOUT = 45  # the server only starts once HomeKit has delivered its homes
 
 

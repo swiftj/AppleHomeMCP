@@ -479,6 +479,14 @@ Recorded on 6 December 2026 while doing step 0. They correct or sharpen the sect
 - Not built: presence and location triggers, conditions (predicates), end events, automations with their own actions instead of scenes, and editing an existing automation (delete and create again).
 - The roadmap's "safety gate at creation time" is not built, by the no-restrictions decision. Changes are in the change log.
 
+### Housekeeping (item 8), 6 December 2026
+
+- `rename_device`, `move_device`, `manage_room`, `list_zones`, `manage_zone`, `list_groups` and `manage_group` are built on `Housekeeping` (`Core/Housekeeping`) and `HomeKit/HomeKitHousekeepingAdapters.swift`. 46 tools in all.
+- Every change is planned first, so a dry run and the real call share validation, and the plan's wording (old and new names, the room an accessory left, the accessories a deleted room held, the members of a deleted zone or group) is what goes into the change log.
+- Deleting a non-empty room is not refused and needs no dry run first, by the no-restrictions decision; this replaces the item's design note and its "done when" clause. The result, and a dry run, state how many accessories move to the default room, which ones, and which zones lose the room.
+- Read against the real home: one zone (Main Level, 3 rooms) and no service groups. Dry runs of a rename, a move, a room create, a room delete (13 accessories would move), a zone create and a group create returned the right plans. Nothing was renamed, moved, created or deleted there.
+- Not built: renaming a home, and pairing or removing accessories (out of scope).
+
 ### Hand tests saved for the end
 
 Nothing below has been run against a real device; John asked to do them together once all code is written.
@@ -492,6 +500,7 @@ Nothing below has been run against a real device; John asked to do them together
 - `control_device` through the new path: a light on, off, toggle and brightness; a blind `position`, `open`, `close`; `lock` and `unlock`; an alarm `arm_night` and `disarm`; `control_devices` with `lock` on the lock filter.
 - Event history: toggle a light in the Home app and see it in `get_events` as `external`; the same through `control_device` as `self` and not duplicated; run a scene from the Home app and see `scene_run` within a minute; quit and reopen the client and see the gap reported.
 - Automations: compare `list_automations` with the Home app's Automation tab; disable and re-enable one with `set_automation_enabled`; create a time automation a few minutes ahead and see it fire and run its scene; create a characteristic one (a sensor or the lock) and trigger it; delete both with `delete_automation`.
+- Housekeeping: rename a device and one service with `rename_device` and rename them back; move a device to another room and back with `move_device`; create, rename and delete a test room with `manage_room`, including deleting it while it holds one device; create a test zone, add and remove a room, delete it with `manage_zone`; the same for a group with `manage_group`. Each should show in the Home app and in `get_change_log`.
 - No stray window in Mission Control or Cmd-Tab while a client has the server running; reads still work after sleep and screen lock.
 - First launch from Finder still shows the HomeKit permission prompt.
 
