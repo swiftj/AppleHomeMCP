@@ -28,6 +28,7 @@ enum ToolSupport {
         case let error as AddressingError: return MCPToolError(error.message, extra: error.fields)
         case let error as CharacteristicError: return MCPToolError(error.message, extra: error.fields)
         case let error as SecurityActionError: return MCPToolError(error.message, extra: error.fields)
+        case let error as SceneError: return MCPToolError(error.message, extra: error.fields)
         default: return MCPToolError(error.localizedDescription)
         }
     }
@@ -61,13 +62,32 @@ enum ToolSupport {
             let translated = toolError(error)
             // A HomeKit error means the write was attempted; anything else was stopped before the device.
             let attempted = !(error is MCPToolError || error is AddressingError || error is CharacteristicError
-                || error is SecurityActionError)
+                || error is SecurityActionError || error is SceneError)
             record(ChangeLogEntry(
                 time: Date(), tool: tool,
                 deviceID: arguments["id"] as? String, deviceName: arguments["name"] as? String,
                 characteristic: characteristic,
                 newValue: JSONScalar(any: arguments["value"]) ?? .null,
                 result: attempted ? .failed : .refused, error: translated.message))
+            throw translated
+        }
+    }
+
+    /// Runs a change that is not one characteristic write (a scene run or edit) and
+    /// records it in the change log under the name of what it changed.
+    static func logged(tool: String, subject: String?, detail: String? = nil,
+                       _ body: @MainActor () async throws -> [String: Any]) async throws -> [String: Any] {
+        do {
+            let result = try await body()
+            record(ChangeLogEntry(time: Date(), tool: tool, deviceID: result["sceneId"] as? String ?? result["id"] as? String,
+                                  deviceName: result["scene"] as? String ?? result["name"] as? String ?? subject,
+                                  characteristic: detail, result: .success))
+            return result
+        } catch {
+            let translated = toolError(error)
+            let attempted = !(error is MCPToolError || error is AddressingError || error is CharacteristicError || error is SceneError)
+            record(ChangeLogEntry(time: Date(), tool: tool, deviceName: subject, characteristic: detail,
+                                  result: attempted ? .failed : .refused, error: translated.message))
             throw translated
         }
     }

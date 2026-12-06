@@ -13,10 +13,11 @@ EXPECTED_TOOLS = {
     "list_devices", "list_rooms", "get_device_state", "control_device", "list_homes",
     "get_accessory", "read_characteristic", "write_characteristic",
     "get_change_log",
+    "list_scenes", "get_scene", "run_scene", "create_scene", "update_scene", "delete_scene",
     "list_cameras", "capture_snapshot",
     "list_motion_sensors", "get_motion_state", "subscribe_events", "get_pending_events",
 }
-READ_ONLY_CALLS = ["list_homes", "list_rooms", "list_devices", "list_cameras", "list_motion_sensors"]
+READ_ONLY_CALLS = ["list_homes", "list_rooms", "list_devices", "list_cameras", "list_motion_sensors", "list_scenes"]
 TIMEOUT = 45  # the server only starts once HomeKit has delivered its homes
 
 

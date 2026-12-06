@@ -421,6 +421,22 @@ Recorded on 6 December 2026 while doing step 0. They correct or sharpen the sect
 - Unit tests run with `swift test` against `AppleHomeMCP/Core` (through `Package.swift`), not an XCTest target in the Xcode project, because a test host app cannot launch unsigned.
 - Tool calls are handled concurrently, so replies can arrive out of order; each carries its request id.
 
+### Scenes (item 1), 6 December 2026
+
+- The six scene tools are built. Checked against the real home without changing anything: `list_scenes` returns 20 scenes (16 user, 4 built-in), `get_scene` describes all of them (56 actions, each with target and fresh current value), and `create_scene` and `update_scene` dry runs validate and plan correctly.
+- 10 of the 20 scenes report no actions at all. Compare them with the Home app: they are either empty there too, or hold actions HomeKit does not hand to third-party apps (the risk listed for items 1 and 3).
+- No opaque (non-characteristic) action was seen in this home, so that path is covered by unit tests only.
+
+### Hand tests saved for the end
+
+Nothing below has been run against a real device; John asked to do them together once all code is written.
+
+- `write_characteristic` and `control_device` on an ordinary device (previous, requested and read-back values).
+- `control_device` `lock` and `unlock` on the front door; `arm_*` and `disarm` on a security system.
+- `run_scene` on a real scene; create, edit, run and delete a scene and watch it appear and disappear in the Home app.
+- No stray window in Mission Control or Cmd-Tab while a client has the server running; reads still work after sleep and screen lock.
+- First launch from Finder still shows the HomeKit permission prompt.
+
 ## Kickoff prompt for Claude Code
 
 This prompt starts step 0 in the cloned fork. Save this document as `docs/SCOPE.md` in the repository first so Claude Code can read it; each later step uses the same prompt with the step name changed.

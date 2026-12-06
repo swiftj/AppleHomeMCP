@@ -8,7 +8,7 @@ This is a fork of [coalsi/HomeMCPBridge](https://github.com/coalsi/HomeMCPBridge
 
 ## Status
 
-Working today: the device, camera and motion tools inherited from upstream, generic characteristic access (`get_accessory`, `read_characteristic`, `write_characteristic`), control of locks, garage doors and alarms, and a change log. Scenes, TVs, climate, automations, batch control and the event history are planned; their HomeKit-free logic exists and is tested, but is not yet reachable through tools. Packaging as a Claude Desktop extension is not done yet.
+Working today: the device, camera and motion tools inherited from upstream, generic characteristic access (`get_accessory`, `read_characteristic`, `write_characteristic`), control of locks, garage doors and alarms, scenes (list, inspect, run, create, edit, delete), and a change log. TVs, climate, automations, batch control and the event history are planned; their HomeKit-free logic exists and is tested, but is not yet reachable through tools. Packaging as a Claude Desktop extension is not done yet.
 
 ## Requirements
 
@@ -65,6 +65,12 @@ This table is generated from the app's tool registry by `scripts/update-tool-doc
 | `get_accessory` | Read | One accessory in full: every service and characteristic with its value read from the device, format, unit, range, step, valid values and whether it is readable, writable and notifying, plus manufacturer, model and firmware. Address it by id, or by name with optional room and home. Values that could not be read are the cached ones, marked cached. |
 | `read_characteristic` | Read | Read one or more characteristics fresh from the device, by catalogue name (such as Brightness) or UUID. If the device cannot be reached, the cached value is returned and marked cached. |
 | `write_characteristic` | Control | Write one characteristic after validating the value against the device's own format, range, step and valid values; returns the previous, requested and read-back values. Booleans accept true, 1 or "on"; enums accept their label. |
+| `list_scenes` | Read | Every scene in each home: id, name, built-in or user, action count and when it last ran. |
+| `get_scene` | Read | What a scene does and whether it would work now: each action's device, room, characteristic and target value, with the current value read from the device and flags for unreachable devices, values already at target and mismatches. Actions that are not characteristic writes are listed as opaque. |
+| `run_scene` | Control | Run a scene, then read each target back and report which actions took effect. |
+| `create_scene` | Configure | Create a scene from a list of device, characteristic and value entries. Values are validated like write_characteristic before anything is created. With dry_run, returns what would be created. |
+| `update_scene` | Configure | Change a scene: rename it, add or retarget actions ('set'), or remove actions ('remove', by actionId from get_scene or by device and characteristic). Actions not mentioned are left alone. With dry_run, returns what would change. |
+| `delete_scene` | Configure | Delete a user scene. Built-in scenes cannot be deleted. |
 | `get_change_log` | Read | Every write this server has made or refused, newest first: time, tool, device, characteristic, old and new value, result and error. |
 | `list_cameras` | Read | List all HomeKit cameras. |
 | `capture_snapshot` | Read | Capture a snapshot from a HomeKit camera. Returns base64-encoded JPEG image. |
