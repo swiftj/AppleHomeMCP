@@ -73,7 +73,9 @@ extension HKHome: SceneHomeModel {
 
     @MainActor
     func execute(_ scene: SceneModel) async throws {
-        try await home.executeActionSet(try actionSet(scene))
+        let set = try actionSet(scene)
+        try await home.executeActionSet(set)
+        HomeRecorder.shared.recordOwnSceneRun(set, in: home)
     }
 
     @MainActor

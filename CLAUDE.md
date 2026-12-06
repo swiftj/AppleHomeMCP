@@ -20,10 +20,10 @@ Native macOS HomeKit integration for AI assistants via the Model Context Protoco
 | Folder | Contents |
 | --- | --- |
 | `App/` | `AppDelegate`, `HeadlessWindow`, `LaunchResponsibility` |
-| `Core/` | HomeKit-free logic, unit-tested with `swift test`: `MCP`, `Addressing`, `Catalogue`, `Characteristics`, `Devices`, `Scenes`, `Television`, `Batch`, `Climate`, `Safety` (change log), and (not yet wired to tools) `Recorder` |
+| `Core/` | HomeKit-free logic, unit-tested with `swift test`: `MCP`, `Addressing`, `Catalogue`, `Characteristics`, `Devices`, `Scenes`, `Television`, `Batch`, `Climate`, `Recorder`, `Safety` (change log) |
 | `MCP/` | `MCPServer` (stdio loop) and `Tools/` (tool definitions) |
 | `HomeKit/` | `HomeKitManager`, `HomeKitAdapters`, `HomeKitSceneAdapters`, `CameraManager` |
-| `Events/` | `MotionSensorManager`, `ContactSensorManager` |
+| `Events/` | `HomeRecorder` (delegate of every home and accessory; writes the event database) |
 | `Support/` | `ActivityLog` (the `log` function, to stderr) |
 
 `main.swift` holds only launch handling and the `UIApplicationMain` call. The project uses a folder-synchronized group: new files under `AppleHomeMCP/` join the target automatically.
@@ -46,7 +46,7 @@ Batch control is `Core/Batch` (selection, planner, executor, state), exposed in 
 
 Climate is `ClimateControl` (`Core/Climate`), exposed in `MCP/Tools/ClimateTools.swift`; each field written is recorded with `ToolSupport.recordFields`.
 
-`Core/Recorder` (SQLite event store) holds tested logic for roadmap item 10. It is kept on purpose (John, 6 December 2026) though not yet registered as tools or backed by HomeKit adapters.
+Event history is `Core/Recorder` (`EventStore`, SQLite at `~/Library/Application Support/AppleHomeMCP/events.sqlite`, 30-day retention) fed by `Events/HomeRecorder.swift` and read by `MCP/Tools/EventTools.swift`. `HomeRecorder` is the only delegate of homes and accessories: do not set another. Every write goes through `HKCharacteristic.write`, which records it as `self`; changes HomeKit reports are `external`. Only one process records (a `flock` on `recorder.lock`); a second copy of the app reads the same database.
 
 ## No restrictions of our own
 

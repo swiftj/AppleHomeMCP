@@ -17,13 +17,13 @@ class AppDelegate: UIResponder, UIApplicationDelegate {
         homeKit.waitUntilReady {
             log("HomeKit initialized with \(self.homeKit.deviceCount) devices")
 
-            MotionSensorManager.shared.subscribeToEvents()
-            ContactSensorManager.shared.subscribeToEvents()
+            HomeRecorder.shared.start()
 
             DispatchQueue.global(qos: .userInitiated).async {
                 self.server.run()
                 // stdin closed: the client is gone, and there is no window to quit from.
                 log("stdin closed, exiting")
+                HomeRecorder.shared.stop()
                 exit(0)
             }
         }

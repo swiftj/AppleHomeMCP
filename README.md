@@ -8,7 +8,7 @@ This is a fork of [coalsi/HomeMCPBridge](https://github.com/coalsi/HomeMCPBridge
 
 ## Status
 
-Working today: device listing, state and control for every common HomeKit device type (lights, switches, outlets, locks, garage doors, doors, windows and blinds, fans, security systems, valves, speakers, sensors, battery), generic characteristic access (`get_accessory`, `read_characteristic`, `write_characteristic`), scenes (list, inspect, run, create, edit, delete), televisions, climate, batch control and batch state, cameras, motion events and a change log. Automations, housekeeping and the event history are planned. Packaging as a Claude Desktop extension is not done yet.
+Working today: device listing, state and control for every common HomeKit device type (lights, switches, outlets, locks, garage doors, doors, windows and blinds, fans, security systems, valves, speakers, sensors, battery), generic characteristic access (`get_accessory`, `read_characteristic`, `write_characteristic`), scenes (list, inspect, run, create, edit, delete), televisions, climate, batch control and batch state, cameras, an event history of every change in the home (recorded while the app runs), and a change log. Automations and housekeeping are planned. Packaging as a Claude Desktop extension is not done yet.
 
 ## Requirements
 
@@ -84,10 +84,13 @@ This table is generated from the app's tool registry by `scripts/update-tool-doc
 | `get_change_log` | Read | Every write this server has made or refused, newest first: time, tool, device, characteristic, old and new value, result and error. |
 | `list_cameras` | Read | List all HomeKit cameras. |
 | `capture_snapshot` | Read | Capture a snapshot from a HomeKit camera. Returns base64-encoded JPEG image. |
-| `list_motion_sensors` | Read | List all motion sensors, occupancy sensors, and doorbells in HomeKit. |
-| `get_motion_state` | Read | Get the current motion detection state of a sensor. |
-| `subscribe_events` | Read | Enable motion event buffering. Events will be stored and can be retrieved with get_pending_events. |
-| `get_pending_events` | Read | Get buffered motion/doorbell events. Use this to poll for new motion events. |
+| `get_events` | Read | What changed in the home, newest first, from the recorder's history: characteristic changes with old and new values, devices going unreachable, accessories added or removed, and scene and automation runs. Each event is tagged 'self' (a write this server made) or 'external' (the Home app, Siri, an automation, the device). Filter by device, room, home, service, characteristic, kind, source and period. Events exist only for times the app was running; 'gaps' lists the times inside the period when it was not. |
+| `get_device_history` | Read | One device's changes over a period (default the last 24 hours): for each characteristic, its values with times and who caused them, how many changes there were, the last value, and the minimum and maximum for numbers. 'gaps' lists the times inside the period when nothing was being recorded. |
+| `get_recorder_status` | Read | Whether the event recorder is running and since when, how many events it holds and from when, the database size, how long events are kept, and the gaps in coverage over the last 7 days. Events are recorded only while the app runs. |
+| `list_motion_sensors` | Read | List the motion sensors, occupancy sensors, contact sensors and doorbells in HomeKit. |
+| `get_motion_state` | Read | Whether a motion or occupancy sensor detects something right now, read fresh. Address it by id or name. |
+| `subscribe_events` | Read | Kept for older clients: events are now always recorded while the app runs, so there is nothing to subscribe to. Returns whether recording is on. Use get_events or get_pending_events to read them. |
+| `get_pending_events` | Read | Recent motion, occupancy, contact and doorbell events, oldest first. Kept for older clients; get_events covers every kind of change. |
 <!-- tools:end -->
 
 Device tools take `id` (from `list_devices`), or `name` with optional `room` and `home`. A name that matches more than one device returns the candidates instead of picking one. A device with several controllable services lists them under `services` in `list_devices`, and one is chosen with the `service` argument.

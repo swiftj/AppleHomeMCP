@@ -461,6 +461,15 @@ Recorded on 6 December 2026 while doing step 0. They correct or sharpen the sect
 - This home has no fan v2, valve, irrigation system, door, window or garage door, so those actions are covered by unit tests only. Button presses wait for item 10.
 - The `control_device` result changed shape: it is now the device entry with a `writes` list (previous, requested, read-back, confirmed) rather than `newState`.
 
+### Event history (item 10), 6 December 2026
+
+- `HomeRecorder` records every change HomeKit reports into `events.sqlite` (30-day retention): characteristic changes with old and new values, reachability, accessories added and removed, and scene and automation runs (found by comparing last-run dates once a minute, so those can be up to a minute late). `get_events`, `get_device_history` and `get_recorder_status` read it.
+- Checked against the real home without changing anything: on start it watches 537 characteristics; an occupancy sensor changing was captured within a 4-minute watch, tagged `external`, with decoded old and new values; the heartbeat advances; a second copy of the app started alongside reports that it only reads.
+- This server's own writes are recorded at the moment they are made, tagged `self`, because HomeKit does not reliably report an app's writes back to it. No own write has been made yet, so the `self` tag is covered by unit tests only.
+- Recording starts with the app, not with `subscribe_events`. The two in-memory managers are gone; `list_motion_sensors` (now also contact sensors), `get_motion_state`, `subscribe_events` and `get_pending_events` remain as wrappers. `get_pending_events` with `clear` hides earlier events for the rest of that run only.
+- Not done: MCP resource subscriptions (push). Retention is fixed at 30 days and the throttle intervals at their defaults (60 seconds for temperature, humidity, light level, air quality and Eve energy readings); neither is configurable through a tool yet.
+- Events exist only while a client has the server running. With Claude Desktop that means while Claude Desktop is open; the gaps are reported.
+
 ### Hand tests saved for the end
 
 Nothing below has been run against a real device; John asked to do them together once all code is written.
@@ -472,6 +481,7 @@ Nothing below has been run against a real device; John asked to do them together
 - `control_devices`: all lights in one room off and on in one call, with per-device read-back; a list of different device and action pairs; one unreachable device in the selection.
 - `set_climate` on the thermostat: a setpoint change and a mode change, compared with the Home app.
 - `control_device` through the new path: a light on, off, toggle and brightness; a blind `position`, `open`, `close`; `lock` and `unlock`; an alarm `arm_night` and `disarm`; `control_devices` with `lock` on the lock filter.
+- Event history: toggle a light in the Home app and see it in `get_events` as `external`; the same through `control_device` as `self` and not duplicated; run a scene from the Home app and see `scene_run` within a minute; quit and reopen the client and see the gap reported.
 - No stray window in Mission Control or Cmd-Tab while a client has the server running; reads still work after sleep and screen lock.
 - First launch from Finder still shows the HomeKit permission prompt.
 

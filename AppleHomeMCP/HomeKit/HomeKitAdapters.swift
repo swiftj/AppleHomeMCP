@@ -83,6 +83,7 @@ struct HKCharacteristic: CharacteristicModel {
     @MainActor
     func write(_ value: Any?) async throws {
         try await characteristic.writeValue(value)
+        HomeRecorder.shared.recordOwnWrite(characteristic, value: value)
     }
 }
 
