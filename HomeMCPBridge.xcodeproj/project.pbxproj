@@ -3,19 +3,34 @@
 	archiveVersion = 1;
 	classes = {
 	};
-	objectVersion = 56;
+	objectVersion = 77;
 	objects = {
 
-/* Begin PBXBuildFile section */
-		AAA00001 /* main.swift in Sources */ = {isa = PBXBuildFile; fileRef = AAA00002 /* main.swift */; };
-/* End PBXBuildFile section */
-
 /* Begin PBXFileReference section */
-		AAA00002 /* main.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = main.swift; sourceTree = "<group>"; };
 		AAA00006 /* HomeMCPBridge.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = HomeMCPBridge.app; sourceTree = BUILT_PRODUCTS_DIR; };
-		AAA00007 /* HomeMCPBridge.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = HomeMCPBridge.entitlements; sourceTree = "<group>"; };
-		AAA00008 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 /* End PBXFileReference section */
+
+/* Begin PBXFileSystemSynchronizedBuildFileExceptionSet section */
+		AAA00030 /* Exceptions for "HomeMCPBridge" folder in "HomeMCPBridge" target */ = {
+			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
+			membershipExceptions = (
+				HomeMCPBridge.entitlements,
+				Info.plist,
+			);
+			target = AAA00014 /* HomeMCPBridge */;
+		};
+/* End PBXFileSystemSynchronizedBuildFileExceptionSet section */
+
+/* Begin PBXFileSystemSynchronizedRootGroup section */
+		AAA00011 /* HomeMCPBridge */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			exceptions = (
+				AAA00030 /* Exceptions for "HomeMCPBridge" folder in "HomeMCPBridge" target */,
+			);
+			path = HomeMCPBridge;
+			sourceTree = "<group>";
+		};
+/* End PBXFileSystemSynchronizedRootGroup section */
 
 /* Begin PBXFrameworksBuildPhase section */
 		AAA00009 /* Frameworks */ = {
@@ -34,16 +49,6 @@
 				AAA00011 /* HomeMCPBridge */,
 				AAA00012 /* Products */,
 			);
-			sourceTree = "<group>";
-		};
-		AAA00011 /* HomeMCPBridge */ = {
-			isa = PBXGroup;
-			children = (
-				AAA00002 /* main.swift */,
-				AAA00007 /* HomeMCPBridge.entitlements */,
-				AAA00008 /* Info.plist */,
-			);
-			path = HomeMCPBridge;
 			sourceTree = "<group>";
 		};
 		AAA00012 /* Products */ = {
@@ -68,6 +73,9 @@
 			);
 			dependencies = (
 			);
+			fileSystemSynchronizedGroups = (
+				AAA00011 /* HomeMCPBridge */,
+			);
 			name = HomeMCPBridge;
 			productName = HomeMCPBridge;
 			productReference = AAA00006 /* HomeMCPBridge.app */;
@@ -89,7 +97,7 @@
 				};
 			};
 			buildConfigurationList = AAA00018 /* Build configuration list for PBXProject "HomeMCPBridge" */;
-			compatibilityVersion = "Xcode 14.0";
+			preferredProjectObjectVersion = 77;
 			developmentRegion = en;
 			hasScannedForEncodings = 0;
 			knownRegions = (
@@ -111,7 +119,6 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
-				AAA00001 /* main.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
