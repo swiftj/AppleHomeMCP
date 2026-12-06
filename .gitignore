@@ -68,11 +68,6 @@ AppleHomeMCP.app/
 node_modules/
 package-lock.json
 
-# Old Python/Homebridge experiments (not part of main app)
-homebridge-homemcp/
-server.py
-tools/
-discovery/
-tests/
-config/
-state/
+# SwiftPM
+.build/
+.swiftpm/
