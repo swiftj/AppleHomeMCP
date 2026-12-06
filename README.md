@@ -19,7 +19,7 @@ Groundwork is in progress. The app currently offers the 11 HomeKit tools inherit
 ## Building
 
 1. Open `AppleHomeMCP.xcodeproj` in Xcode.
-2. In Signing & Capabilities, choose your team. Change the bundle identifier if yours differs from `com.swiftj.AppleHomeMCP`.
+2. Copy `Config/Local.xcconfig.example` to `Config/Local.xcconfig` and put your Apple developer team ID in it. That file is git-ignored, so your team ID stays out of the repository. Change the bundle identifier in Signing & Capabilities if yours differs from `com.swiftj.AppleHomeMCP`.
 3. Select "My Mac (Mac Catalyst)" and build and run (Cmd+R).
 4. Approve the HomeKit permission prompt on first launch. A process started by an MCP client cannot show that prompt, so launch the app once from Finder or Xcode first.
 

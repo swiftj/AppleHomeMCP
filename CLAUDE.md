@@ -56,6 +56,7 @@ scripts/smoke.py
 - `AppleHomeMCP/Core` must stay free of HomeKit, UIKit and AppKit imports: it is compiled into the app and also into the SwiftPM target `AppleHomeCore` (see `Package.swift`), which is how it gets tested. Tests live in `Tests/AppleHomeCoreTests`.
 - macOS holds the *launching* process responsible for HomeKit access, so a binary started by a shell or MCP client would be killed. `App/LaunchResponsibility.swift` re-executes the app with responsibility disclaimed before anything touches HomeKit; it is called first thing in `main.swift`. Do not move HomeKit access ahead of it.
 - `scripts/smoke.py` only calls read-only tools. Keep it that way.
+- The development team ID lives in `Config/Local.xcconfig`, which is git-ignored and included by `Config/Signing.xcconfig` (the target's base configuration). Never write `DEVELOPMENT_TEAM` into `project.pbxproj`; if Xcode's Signing tab has put it there, move it back to `Local.xcconfig` before committing.
 - Signing currently uses a free Personal Team, whose profiles expire after 7 days; rebuild when the app stops launching.
 
 Known upstream bug, deliberately not fixed yet: `HomeKitManager.setLock` writes to the wrong characteristic UUID (0x20, Manufacturer; LockTargetState is 0x1E), so `lock`/`unlock` fail. Fix it together with the safety gate (roadmap item 9), not before.

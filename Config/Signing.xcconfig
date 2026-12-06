@@ -1,0 +1,11 @@
+// Signing settings for the AppleHomeMCP target.
+//
+// The development team is personal to whoever builds the app, so it is kept out
+// of the repository. Copy Local.xcconfig.example to Local.xcconfig (git-ignored)
+// and put your team ID there.
+//
+// If you pick a team in Xcode's Signing & Capabilities tab instead, Xcode writes
+// DEVELOPMENT_TEAM into project.pbxproj, which overrides this file. Move the
+// value to Local.xcconfig and delete it from the project before committing.
+
+#include? "Local.xcconfig"

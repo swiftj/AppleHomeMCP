@@ -7,6 +7,7 @@
 	objects = {
 
 /* Begin PBXFileReference section */
+		AAA00031 /* Signing.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Signing.xcconfig; sourceTree = "<group>"; };
 		AAA00006 /* AppleHomeMCP.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = AppleHomeMCP.app; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
 
@@ -33,6 +34,7 @@
 			isa = PBXGroup;
 			children = (
 				AAA00011 /* AppleHomeMCP */,
+				AAA00032 /* Config */,
 				AAA00012 /* Products */,
 			);
 			sourceTree = "<group>";
@@ -43,6 +45,14 @@
 				AAA00006 /* AppleHomeMCP.app */,
 			);
 			name = Products;
+			sourceTree = "<group>";
+		};
+		AAA00032 /* Config */ = {
+			isa = PBXGroup;
+			children = (
+				AAA00031 /* Signing.xcconfig */,
+			);
+			path = Config;
 			sourceTree = "<group>";
 		};
 /* End PBXGroup section */
@@ -235,6 +245,7 @@
 		};
 		AAA00021 /* Debug */ = {
 			isa = XCBuildConfiguration;
+			baseConfigurationReference = AAA00031 /* Signing.xcconfig */;
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_ENTITLEMENTS = AppleHomeMCP/AppleHomeMCP.entitlements;
@@ -242,7 +253,6 @@
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
 				DERIVE_MACCATALYST_PRODUCT_BUNDLE_IDENTIFIER = NO;
-				DEVELOPMENT_TEAM = "";
 				ENABLE_HARDENED_RUNTIME = YES;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = AppleHomeMCP/Info.plist;
@@ -268,6 +278,7 @@
 		};
 		AAA00022 /* Release */ = {
 			isa = XCBuildConfiguration;
+			baseConfigurationReference = AAA00031 /* Signing.xcconfig */;
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_ENTITLEMENTS = AppleHomeMCP/AppleHomeMCP.entitlements;
@@ -275,7 +286,6 @@
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
 				DERIVE_MACCATALYST_PRODUCT_BUNDLE_IDENTIFIER = NO;
-				DEVELOPMENT_TEAM = "";
 				ENABLE_HARDENED_RUNTIME = YES;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = AppleHomeMCP/Info.plist;
