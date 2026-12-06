@@ -1,7 +1,6 @@
 import Foundation
 import HomeKit
 import UIKit
-import Network
 
 #if targetEnvironment(macCatalyst)
 import AppKit
@@ -68,345 +67,6 @@ extension Notification.Name {
     static let logUpdated = Notification.Name("logUpdated")
     static let mcpPostEventReceived = Notification.Name("mcpPostEventReceived")
     static let mcpPostSettingsUpdated = Notification.Name("mcpPostSettingsUpdated")
-}
-
-// MARK: - Plugin System Models
-
-enum DeviceSource: String, Codable, CaseIterable {
-    case homeKit = "HomeKit"
-    case govee = "Govee"
-    case scrypted = "Scrypted"
-}
-
-struct UnifiedDevice {
-    let id: String
-    let name: String
-    let room: String?
-    let type: String
-    let source: DeviceSource
-    let isReachable: Bool
-    let manufacturer: String?
-    let model: String?
-}
-
-struct ControlResult {
-    let success: Bool
-    let action: String
-    let newState: [String: Any]?
-    let error: String?
-}
-
-struct PluginConfigField {
-    let key: String
-    let label: String
-    let placeholder: String
-    let isSecure: Bool
-    let helpText: String?
-}
-
-enum PluginError: Error, LocalizedError {
-    case notConfigured
-    case authenticationFailed(String)
-    case deviceNotFound(String)
-    case rateLimitExceeded
-    case networkError(Error)
-    case unsupportedAction(String)
-
-    var errorDescription: String? {
-        switch self {
-        case .notConfigured: return "Plugin not configured"
-        case .authenticationFailed(let msg): return "Auth failed: \(msg)"
-        case .deviceNotFound(let id): return "Device not found: \(id)"
-        case .rateLimitExceeded: return "Rate limit exceeded"
-        case .networkError(let e): return "Network error: \(e.localizedDescription)"
-        case .unsupportedAction(let a): return "Unsupported action: \(a)"
-        }
-    }
-}
-
-// MARK: - Plugin Protocol
-
-protocol DevicePlugin: AnyObject {
-    var identifier: String { get }
-    var displayName: String { get }
-    var isEnabled: Bool { get set }
-    var isConfigured: Bool { get }
-    var configurationFields: [PluginConfigField] { get }
-
-    func initialize() async throws
-    func shutdown() async
-    func listDevices() async throws -> [UnifiedDevice]
-    func getDeviceState(deviceId: String) async throws -> [String: Any]
-    func controlDevice(deviceId: String, action: String, value: Any?) async throws -> ControlResult
-    func configure(with credentials: [String: String]) async throws
-    func clearCredentials()
-}
-
-// MARK: - Credential Manager (Keychain)
-
-class CredentialManager {
-    static let shared = CredentialManager()
-    private let service = "com.coalsi.HomeMCPBridge"
-
-    func store(key: String, value: String, plugin: String) {
-        let account = "\(plugin).\(key)"
-        guard let data = value.data(using: .utf8) else { return }
-
-        let query: [CFString: Any] = [
-            kSecClass: kSecClassGenericPassword,
-            kSecAttrService: service as CFString,
-            kSecAttrAccount: account as CFString
-        ]
-        SecItemDelete(query as CFDictionary)
-
-        var addQuery = query
-        addQuery[kSecValueData] = data
-        SecItemAdd(addQuery as CFDictionary, nil)
-    }
-
-    func retrieve(key: String, plugin: String) -> String? {
-        let account = "\(plugin).\(key)"
-        let query: [CFString: Any] = [
-            kSecClass: kSecClassGenericPassword,
-            kSecAttrService: service as CFString,
-            kSecAttrAccount: account as CFString,
-            kSecReturnData: true
-        ]
-
-        var result: AnyObject?
-        guard SecItemCopyMatching(query as CFDictionary, &result) == errSecSuccess,
-              let data = result as? Data else { return nil }
-        return String(data: data, encoding: .utf8)
-    }
-
-    func delete(key: String, plugin: String) {
-        let account = "\(plugin).\(key)"
-        let query: [CFString: Any] = [
-            kSecClass: kSecClassGenericPassword,
-            kSecAttrService: service as CFString,
-            kSecAttrAccount: account as CFString
-        ]
-        SecItemDelete(query as CFDictionary)
-    }
-}
-
-// MARK: - Device Link Manager
-
-class DeviceLinkManager {
-    static let shared = DeviceLinkManager()
-
-    private let defaults = UserDefaults.standard
-    private let linksKey = "deviceLinks"
-
-    struct DeviceLink: Codable {
-        let primaryDeviceId: String
-        let primarySource: String
-        let linkedDeviceId: String
-        let linkedSource: String
-    }
-
-    private var links: [DeviceLink] = []
-
-    init() {
-        loadLinks()
-    }
-
-    private func loadLinks() {
-        guard let data = defaults.data(forKey: linksKey),
-              let decoded = try? JSONDecoder().decode([DeviceLink].self, from: data) else {
-            links = []
-            return
-        }
-        links = decoded
-    }
-
-    private func saveLinks() {
-        if let data = try? JSONEncoder().encode(links) {
-            defaults.set(data, forKey: linksKey)
-        }
-    }
-
-    func linkDevices(primary: UnifiedDevice, linked: UnifiedDevice) {
-        // Remove any existing links for either device
-        links.removeAll { link in
-            link.primaryDeviceId == primary.id || link.linkedDeviceId == primary.id ||
-            link.primaryDeviceId == linked.id || link.linkedDeviceId == linked.id
-        }
-
-        let link = DeviceLink(
-            primaryDeviceId: primary.id,
-            primarySource: primary.source.rawValue,
-            linkedDeviceId: linked.id,
-            linkedSource: linked.source.rawValue
-        )
-        links.append(link)
-        saveLinks()
-        log("Linked device '\(primary.name)' (\(primary.source.rawValue)) with '\(linked.name)' (\(linked.source.rawValue))")
-    }
-
-    func unlinkDevice(deviceId: String) {
-        links.removeAll { $0.primaryDeviceId == deviceId || $0.linkedDeviceId == deviceId }
-        saveLinks()
-        log("Unlinked device: \(deviceId)")
-    }
-
-    func getLinkedDevice(for deviceId: String) -> DeviceLink? {
-        return links.first { $0.primaryDeviceId == deviceId || $0.linkedDeviceId == deviceId }
-    }
-
-    func isLinked(deviceId: String) -> Bool {
-        return links.contains { $0.primaryDeviceId == deviceId || $0.linkedDeviceId == deviceId }
-    }
-
-    func getAllLinks() -> [DeviceLink] {
-        return links
-    }
-
-    /// Filter devices to remove linked duplicates, keeping the most capable version
-    func filterLinkedDevices(_ devices: [UnifiedDevice]) -> [UnifiedDevice] {
-        var result: [UnifiedDevice] = []
-        var processedIds: Set<String> = []
-
-        for device in devices {
-            if processedIds.contains(device.id) { continue }
-
-            if let link = getLinkedDevice(for: device.id) {
-                // Find both devices
-                let primaryId = link.primaryDeviceId
-                let linkedId = link.linkedDeviceId
-
-                // Mark both as processed
-                processedIds.insert(primaryId)
-                processedIds.insert(linkedId)
-
-                // Find both devices in the list
-                let primary = devices.first { $0.id == primaryId }
-                let linked = devices.first { $0.id == linkedId }
-
-                // Prefer plugin devices over HomeKit (plugins usually have more features)
-                if let p = primary, let l = linked {
-                    // Prefer non-HomeKit source as it usually has more capabilities
-                    if p.source != .homeKit {
-                        result.append(p)
-                    } else {
-                        result.append(l)
-                    }
-                } else {
-                    // One device not found, add whichever exists
-                    if let p = primary { result.append(p) }
-                    else if let l = linked { result.append(l) }
-                }
-            } else {
-                processedIds.insert(device.id)
-                result.append(device)
-            }
-        }
-
-        return result
-    }
-}
-
-// MARK: - Plugin Manager
-
-class PluginManager {
-    static let shared = PluginManager()
-
-    private var plugins: [String: any DevicePlugin] = [:]
-    private let defaults = UserDefaults.standard
-
-    func register(_ plugin: any DevicePlugin) {
-        plugins[plugin.identifier] = plugin
-        // Load enabled state (HomeKit defaults to enabled)
-        let enabledKey = "plugin.\(plugin.identifier).enabled"
-        if plugin.identifier == "homekit" {
-            plugin.isEnabled = true
-        } else if defaults.object(forKey: enabledKey) != nil {
-            plugin.isEnabled = defaults.bool(forKey: enabledKey)
-        }
-        log("Registered plugin: \(plugin.displayName)")
-    }
-
-    func allPlugins() -> [any DevicePlugin] {
-        // Sort with HomeKit first, then alphabetically
-        Array(plugins.values).sorted { p1, p2 in
-            if p1.identifier == "homekit" { return true }
-            if p2.identifier == "homekit" { return false }
-            return p1.displayName < p2.displayName
-        }
-    }
-
-    func activePlugins() -> [any DevicePlugin] {
-        plugins.values.filter { $0.isEnabled && $0.isConfigured }
-    }
-
-    func plugin(withId id: String) -> (any DevicePlugin)? {
-        plugins[id]
-    }
-
-    func setEnabled(_ enabled: Bool, for pluginId: String) {
-        guard let plugin = plugins[pluginId] else { return }
-        plugin.isEnabled = enabled
-        defaults.set(enabled, forKey: "plugin.\(pluginId).enabled")
-
-        if enabled && plugin.isConfigured {
-            Task {
-                do {
-                    try await plugin.initialize()
-                    log("\(plugin.displayName) enabled and initialized")
-                } catch {
-                    log("Failed to initialize \(plugin.displayName): \(error)")
-                }
-            }
-        } else if !enabled {
-            Task {
-                await plugin.shutdown()
-                log("\(plugin.displayName) disabled")
-            }
-        }
-    }
-
-    func listAllDevices() async -> [UnifiedDevice] {
-        var allDevices: [UnifiedDevice] = []
-        let active = activePlugins()
-        log("PluginManager: Listing devices from \(active.count) active plugins")
-        for plugin in active {
-            log("PluginManager: Fetching from \(plugin.displayName) (enabled=\(plugin.isEnabled), configured=\(plugin.isConfigured))")
-            do {
-                let devices = try await plugin.listDevices()
-                log("PluginManager: \(plugin.displayName) returned \(devices.count) devices")
-                allDevices.append(contentsOf: devices)
-            } catch {
-                log("PluginManager: Error listing devices from \(plugin.displayName): \(error)")
-            }
-        }
-        log("PluginManager: Total devices: \(allDevices.count)")
-        return allDevices
-    }
-
-    func findDevice(name: String) async -> (UnifiedDevice, any DevicePlugin)? {
-        let searchName = name.lowercased()
-        for plugin in activePlugins() {
-            if let devices = try? await plugin.listDevices(),
-               let device = devices.first(where: { $0.name.lowercased() == searchName }) {
-                return (device, plugin)
-            }
-        }
-        return nil
-    }
-
-    func getDeviceState(name: String) async throws -> [String: Any] {
-        guard let (device, plugin) = await findDevice(name: name) else {
-            throw PluginError.deviceNotFound(name)
-        }
-        return try await plugin.getDeviceState(deviceId: device.id)
-    }
-
-    func controlDevice(name: String, action: String, value: Any?) async throws -> ControlResult {
-        guard let (device, plugin) = await findDevice(name: name) else {
-            throw PluginError.deviceNotFound(name)
-        }
-        return try await plugin.controlDevice(deviceId: device.id, action: action, value: value)
-    }
 }
 
 // MARK: - HomeKit Manager
@@ -790,1393 +450,35 @@ class HomeKitManager: NSObject, HMHomeManagerDelegate {
     }
 }
 
-// MARK: - HomeKit Plugin
+// MARK: - Device Summary (for the Devices tab)
 
-class HomeKitPlugin: DevicePlugin {
-    let identifier = "homekit"
-    let displayName = "Apple HomeKit"
-    var isEnabled = true
-    var isConfigured: Bool { true }
-    var configurationFields: [PluginConfigField] { [] }
+struct DeviceSummary {
+    let id: String
+    let name: String
+    let room: String?
+    let type: String
+    let isReachable: Bool
+}
 
-    private let manager = HomeKitManager.shared
-
-    func initialize() async throws {
-        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-            manager.waitUntilReady { cont.resume() }
+extension HomeKitManager {
+    /// True when an accessory with this name (case-insensitive) exists in any home.
+    func hasDevice(name: String) -> Bool {
+        let searchName = name.lowercased()
+        return homeManager.homes.contains { home in
+            home.accessories.contains { $0.name.lowercased() == searchName }
         }
-        log("HomeKit plugin initialized with \(manager.deviceCount) devices")
     }
 
-    func shutdown() async {}
-    func configure(with credentials: [String: String]) async throws {}
-    func clearCredentials() {}
-
-    func listDevices() async throws -> [UnifiedDevice] {
-        manager.listDevices().map { dict in
-            UnifiedDevice(
+    func deviceSummaries() -> [DeviceSummary] {
+        listDevices().map { dict in
+            DeviceSummary(
                 id: dict["id"] as? String ?? "",
                 name: dict["name"] as? String ?? "",
                 room: dict["room"] as? String,
                 type: dict["type"] as? String ?? "unknown",
-                source: .homeKit,
-                isReachable: dict["reachable"] as? Bool ?? false,
-                manufacturer: dict["manufacturer"] as? String,
-                model: dict["model"] as? String
+                isReachable: dict["reachable"] as? Bool ?? false
             )
         }
-    }
-
-    func getDeviceState(deviceId: String) async throws -> [String: Any] {
-        let devices = try await listDevices()
-        guard let device = devices.first(where: { $0.id == deviceId }) else {
-            throw PluginError.deviceNotFound(deviceId)
-        }
-        return await withCheckedContinuation { cont in
-            manager.getDeviceState(name: device.name) { state in
-                cont.resume(returning: state)
-            }
-        }
-    }
-
-    func controlDevice(deviceId: String, action: String, value: Any?) async throws -> ControlResult {
-        let devices = try await listDevices()
-        guard let device = devices.first(where: { $0.id == deviceId }) else {
-            throw PluginError.deviceNotFound(deviceId)
-        }
-        let result = await withCheckedContinuation { cont in
-            manager.controlDevice(name: device.name, action: action, value: value) { res in
-                cont.resume(returning: res)
-            }
-        }
-        return ControlResult(
-            success: result["success"] as? Bool ?? false,
-            action: action,
-            newState: result,
-            error: result["error"] as? String
-        )
-    }
-}
-
-// MARK: - Govee Plugin
-
-class GoveePlugin: DevicePlugin {
-    let identifier = "govee"
-    let displayName = "Govee"
-    var isEnabled = false
-
-    private var cachedDevices: [GoveeDevice] = []
-    private var lastFetch: Date?
-    private let baseURL = "https://openapi.api.govee.com/router/api/v1"
-
-    var apiKey: String? {
-        CredentialManager.shared.retrieve(key: "apiKey", plugin: identifier)
-    }
-
-    var isConfigured: Bool { apiKey != nil && !apiKey!.isEmpty }
-
-    var configurationFields: [PluginConfigField] {
-        [PluginConfigField(
-            key: "apiKey",
-            label: "API Key",
-            placeholder: "Enter your Govee API key",
-            isSecure: true,
-            helpText: "Get from Govee app: Settings > About Us > Apply for API Key"
-        )]
-    }
-
-    func initialize() async throws {
-        guard isConfigured else { throw PluginError.notConfigured }
-        _ = try await fetchDevices()
-        log("Govee plugin initialized with \(cachedDevices.count) devices")
-    }
-
-    func shutdown() async { cachedDevices = [] }
-
-    func configure(with credentials: [String: String]) async throws {
-        guard let key = credentials["apiKey"], !key.isEmpty else {
-            throw PluginError.notConfigured
-        }
-        CredentialManager.shared.store(key: "apiKey", value: key, plugin: identifier)
-        _ = try await fetchDevices() // Validate key
-    }
-
-    func clearCredentials() {
-        CredentialManager.shared.delete(key: "apiKey", plugin: identifier)
-        cachedDevices = []
-    }
-
-    func listDevices() async throws -> [UnifiedDevice] {
-        let devices = try await fetchDevices()
-        return devices.map { $0.toUnified() }
-    }
-
-    func getDeviceState(deviceId: String) async throws -> [String: Any] {
-        guard let device = cachedDevices.first(where: { $0.device == deviceId }) else {
-            throw PluginError.deviceNotFound(deviceId)
-        }
-        return try await fetchState(device: device)
-    }
-
-    func controlDevice(deviceId: String, action: String, value: Any?) async throws -> ControlResult {
-        guard let device = cachedDevices.first(where: { $0.device == deviceId }) else {
-            throw PluginError.deviceNotFound(deviceId)
-        }
-        try await sendCommand(device: device, action: action, value: value)
-        return ControlResult(success: true, action: action, newState: nil, error: nil)
-    }
-
-    // MARK: - Govee API Methods
-
-    private func fetchDevices() async throws -> [GoveeDevice] {
-        if let lastFetch = lastFetch, Date().timeIntervalSince(lastFetch) < 300, !cachedDevices.isEmpty {
-            return cachedDevices
-        }
-
-        guard let apiKey = apiKey else { throw PluginError.notConfigured }
-
-        var request = URLRequest(url: URL(string: "\(baseURL)/user/devices")!)
-        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        request.setValue(apiKey, forHTTPHeaderField: "Govee-API-Key")
-
-        let (data, response) = try await URLSession.shared.data(for: request)
-        guard let http = response as? HTTPURLResponse else {
-            throw PluginError.networkError(NSError(domain: "Govee", code: -1))
-        }
-
-        switch http.statusCode {
-        case 200:
-            let decoded = try JSONDecoder().decode(GoveeResponse.self, from: data)
-            cachedDevices = decoded.data
-            lastFetch = Date()
-            return cachedDevices
-        case 401: throw PluginError.authenticationFailed("Invalid API key")
-        case 429: throw PluginError.rateLimitExceeded
-        default: throw PluginError.networkError(NSError(domain: "Govee", code: http.statusCode))
-        }
-    }
-
-    private func fetchState(device: GoveeDevice) async throws -> [String: Any] {
-        guard let apiKey = apiKey else { throw PluginError.notConfigured }
-
-        var request = URLRequest(url: URL(string: "\(baseURL)/device/state")!)
-        request.httpMethod = "POST"
-        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        request.setValue(apiKey, forHTTPHeaderField: "Govee-API-Key")
-
-        let body: [String: Any] = [
-            "requestId": UUID().uuidString,
-            "payload": ["sku": device.sku, "device": device.device]
-        ]
-        request.httpBody = try JSONSerialization.data(withJSONObject: body)
-
-        let (data, _) = try await URLSession.shared.data(for: request)
-        guard let json = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
-            return ["name": device.deviceName, "source": "govee"]
-        }
-        var state = json["payload"] as? [String: Any] ?? [:]
-        state["name"] = device.deviceName
-        state["source"] = "govee"
-        return state
-    }
-
-    private func sendCommand(device: GoveeDevice, action: String, value: Any?) async throws {
-        guard let apiKey = apiKey else { throw PluginError.notConfigured }
-
-        let capability: [String: Any]
-        switch action.lowercased() {
-        case "on", "turn_on":
-            capability = ["type": "devices.capabilities.on_off", "instance": "powerSwitch", "value": 1]
-        case "off", "turn_off":
-            capability = ["type": "devices.capabilities.on_off", "instance": "powerSwitch", "value": 0]
-        case "brightness", "set_brightness":
-            guard let b = value as? Int ?? Int(value as? String ?? "") else {
-                throw PluginError.unsupportedAction("brightness requires integer value")
-            }
-            capability = ["type": "devices.capabilities.range", "instance": "brightness", "value": b]
-        case "color", "set_color":
-            guard let c = value as? [String: Any],
-                  let r = c["r"] as? Int ?? c["red"] as? Int,
-                  let g = c["g"] as? Int ?? c["green"] as? Int,
-                  let b = c["b"] as? Int ?? c["blue"] as? Int else {
-                throw PluginError.unsupportedAction("color requires r, g, b values")
-            }
-            let rgb = (r << 16) | (g << 8) | b
-            capability = ["type": "devices.capabilities.color_setting", "instance": "colorRgb", "value": rgb]
-        default:
-            throw PluginError.unsupportedAction(action)
-        }
-
-        var request = URLRequest(url: URL(string: "\(baseURL)/device/control")!)
-        request.httpMethod = "POST"
-        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        request.setValue(apiKey, forHTTPHeaderField: "Govee-API-Key")
-
-        let body: [String: Any] = [
-            "requestId": UUID().uuidString,
-            "payload": ["sku": device.sku, "device": device.device, "capability": capability]
-        ]
-        request.httpBody = try JSONSerialization.data(withJSONObject: body)
-
-        let (_, response) = try await URLSession.shared.data(for: request)
-        guard let http = response as? HTTPURLResponse, http.statusCode == 200 else {
-            throw PluginError.networkError(NSError(domain: "Govee", code: -1, userInfo: [NSLocalizedDescriptionKey: "Control command failed"]))
-        }
-        log("Govee: \(device.deviceName) -> \(action)")
-    }
-}
-
-// Govee Models
-struct GoveeResponse: Codable {
-    let data: [GoveeDevice]
-}
-
-struct GoveeDevice: Codable {
-    let sku: String
-    let device: String
-    let deviceName: String
-
-    func toUnified() -> UnifiedDevice {
-        let type: String
-        if sku.hasPrefix("H6") || sku.lowercased().contains("light") {
-            type = "light"
-        } else if sku.lowercased().contains("plug") {
-            type = "outlet"
-        } else if sku.lowercased().contains("purifier") {
-            type = "air_purifier"
-        } else if sku.lowercased().contains("humidifier") {
-            type = "humidifier"
-        } else {
-            type = "unknown"
-        }
-        return UnifiedDevice(
-            id: device,
-            name: deviceName,
-            room: nil,
-            type: type,
-            source: .govee,
-            isReachable: true,
-            manufacturer: "Govee",
-            model: sku
-        )
-    }
-}
-
-// MARK: - Scrypted Plugin
-
-class ScryptedPlugin: DevicePlugin {
-    let identifier = "scrypted"
-    let displayName = "Scrypted NVR"
-    var isEnabled = false
-
-    private var cachedDevices: [ScryptedDevice] = []
-    private var cachedCameras: [ScryptedCamera] = []
-    private var lastFetch: Date?
-    private var authToken: String?
-    private var tokenExpiry: Date?
-
-    var host: String? {
-        CredentialManager.shared.retrieve(key: "host", plugin: identifier)
-    }
-
-    var username: String? {
-        CredentialManager.shared.retrieve(key: "username", plugin: identifier)
-    }
-
-    var password: String? {
-        CredentialManager.shared.retrieve(key: "password", plugin: identifier)
-    }
-
-    var isConfigured: Bool {
-        guard let h = host, !h.isEmpty,
-              let u = username, !u.isEmpty,
-              let p = password, !p.isEmpty else { return false }
-        return true
-    }
-
-    var configurationFields: [PluginConfigField] {
-        [
-            PluginConfigField(
-                key: "host",
-                label: "Scrypted Host",
-                placeholder: "https://mac-mini.local:10443",
-                isSecure: false,
-                helpText: "Scrypted server URL (e.g., https://192.168.1.100:10443)"
-            ),
-            PluginConfigField(
-                key: "username",
-                label: "Username",
-                placeholder: "admin",
-                isSecure: false,
-                helpText: "Scrypted admin username"
-            ),
-            PluginConfigField(
-                key: "password",
-                label: "Password",
-                placeholder: "Enter password",
-                isSecure: true,
-                helpText: "Scrypted admin password"
-            )
-        ]
-    }
-
-    func initialize() async throws {
-        guard isConfigured else { throw PluginError.notConfigured }
-        try await authenticate()
-
-        // Scrypted uses MQTT for camera discovery - configure MQTT in Settings
-        let mqttCameras = ScryptedMQTTManager.shared.getDiscoveredCameras()
-        log("Scrypted plugin initialized with \(mqttCameras.count) MQTT-discovered cameras")
-    }
-
-    func shutdown() async {
-        cachedDevices = []
-        cachedCameras = []
-        authToken = nil
-    }
-
-    func configure(with credentials: [String: String]) async throws {
-        guard let h = credentials["host"], !h.isEmpty,
-              let u = credentials["username"], !u.isEmpty,
-              let p = credentials["password"], !p.isEmpty else {
-            throw PluginError.notConfigured
-        }
-        CredentialManager.shared.store(key: "host", value: h, plugin: identifier)
-        CredentialManager.shared.store(key: "username", value: u, plugin: identifier)
-        CredentialManager.shared.store(key: "password", value: p, plugin: identifier)
-        try await authenticate()
-        // MQTT mode - cameras discovered automatically via MQTT. Configure in Settings.
-    }
-
-    func clearCredentials() {
-        CredentialManager.shared.delete(key: "host", plugin: identifier)
-        CredentialManager.shared.delete(key: "username", plugin: identifier)
-        CredentialManager.shared.delete(key: "password", plugin: identifier)
-        cachedDevices = []
-        cachedCameras = []
-        authToken = nil
-    }
-
-    func listDevices() async throws -> [UnifiedDevice] {
-        // Return MQTT-discovered cameras as devices
-        let mqttCameras = ScryptedMQTTManager.shared.getDiscoveredCameras()
-        return mqttCameras.map { camera in
-            UnifiedDevice(
-                id: camera.id,    // Use Scrypted device ID
-                name: camera.name,  // Friendly name
-                room: nil,
-                type: "camera",
-                source: .scrypted,
-                isReachable: true,
-                manufacturer: "Scrypted",
-                model: "Camera"
-            )
-        }
-    }
-
-    func getDeviceState(deviceId: String) async throws -> [String: Any] {
-        guard let device = cachedDevices.first(where: { $0.id == deviceId }) else {
-            throw PluginError.deviceNotFound(deviceId)
-        }
-        return try await fetchDeviceState(deviceId: device.id)
-    }
-
-    func controlDevice(deviceId: String, action: String, value: Any?) async throws -> ControlResult {
-        // Scrypted control is limited - mainly for cameras we support snapshot
-        throw PluginError.unsupportedAction("Scrypted devices are read-only through this plugin")
-    }
-
-    // MARK: - Scrypted-Specific Methods
-
-    func listCameras() async throws -> [ScryptedCamera] {
-        // Return MQTT-discovered cameras
-        return ScryptedMQTTManager.shared.getDiscoveredCameras().map { camera in
-            ScryptedCamera(
-                id: camera.id,    // Scrypted device ID
-                name: camera.name,  // Friendly name
-                room: nil,
-                hasMotionSensor: true,  // Assume all Scrypted cameras have motion
-                hasAudioDetection: camera.hasObjectDetection,
-                isOnline: true
-            )
-        }
-    }
-
-    func captureSnapshot(cameraId: String) async throws -> Data {
-        // Scrypted snapshots now use MQTT-discovered cameras and Scrypted REST API
-        guard let host = host else { throw PluginError.notConfigured }
-
-        // Find camera by ID or name from MQTT-discovered cameras
-        let mqttCameras = ScryptedMQTTManager.shared.getDiscoveredCameras()
-        let camera = mqttCameras.first {
-            $0.id == cameraId || $0.name.lowercased() == cameraId.lowercased()
-        }
-
-        guard let foundCamera = camera else {
-            throw PluginError.networkError(NSError(domain: "Scrypted", code: -1, userInfo: [
-                NSLocalizedDescriptionKey: "Camera '\(cameraId)' not found. Ensure MQTT is connected and the camera is discovered."
-            ]))
-        }
-
-        // Use Scrypted REST API for snapshot - use device ID
-        let snapshotUrl = "\(host)/endpoint/@scrypted/core/public/\(foundCamera.id)/takePicture"
-        return try await fetchSnapshot(from: snapshotUrl)
-    }
-
-    private func fetchSnapshot(from urlString: String) async throws -> Data {
-        guard let url = URL(string: urlString) else {
-            throw PluginError.networkError(NSError(domain: "Scrypted", code: -1, userInfo: [NSLocalizedDescriptionKey: "Invalid URL"]))
-        }
-
-        var request = URLRequest(url: url)
-        request.timeoutInterval = 30
-        // Add basic auth if available
-        if let u = username, let p = password {
-            let credentials = "\(u):\(p)".data(using: .utf8)!.base64EncodedString()
-            request.setValue("Basic \(credentials)", forHTTPHeaderField: "Authorization")
-        }
-
-        let session = createInsecureSession()
-        let (data, response) = try await session.data(for: request)
-
-        guard let http = response as? HTTPURLResponse, http.statusCode == 200 else {
-            let statusCode = (response as? HTTPURLResponse)?.statusCode ?? -1
-            throw PluginError.networkError(NSError(domain: "Scrypted", code: statusCode))
-        }
-
-        // Verify we got image data (at least 100 bytes, likely JPEG)
-        guard data.count > 100 else {
-            throw PluginError.networkError(NSError(domain: "Scrypted", code: -1, userInfo: [NSLocalizedDescriptionKey: "Response too small to be an image"]))
-        }
-
-        return data
-    }
-
-    func getMotionState(cameraId: String) async throws -> [String: Any] {
-        return try await fetchDeviceState(deviceId: cameraId)
-    }
-
-    // MARK: - Private Methods
-
-    private func authenticate() async throws {
-        guard let host = host, let username = username, let password = password else {
-            throw PluginError.notConfigured
-        }
-
-        // Scrypted uses /login endpoint with form data
-        guard let url = URL(string: "\(host)/login") else {
-            throw PluginError.networkError(NSError(domain: "Scrypted", code: -1, userInfo: [NSLocalizedDescriptionKey: "Invalid host URL"]))
-        }
-
-        var request = URLRequest(url: url)
-        request.httpMethod = "POST"
-        request.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
-
-        let body = "username=\(username.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? username)&password=\(password.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? password)"
-        request.httpBody = body.data(using: .utf8)
-
-        // Create session that accepts self-signed certs (common for local Scrypted)
-        let session = createInsecureSession()
-        let (data, response) = try await session.data(for: request)
-
-        guard let http = response as? HTTPURLResponse else {
-            throw PluginError.networkError(NSError(domain: "Scrypted", code: -1))
-        }
-
-        if http.statusCode == 200 || http.statusCode == 302 {
-            // Try to extract token from response or cookies
-            if let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-               let token = json["token"] as? String {
-                authToken = token
-                tokenExpiry = Date().addingTimeInterval(3600) // Assume 1 hour
-                log("Scrypted: Authenticated successfully (token)")
-                return
-            }
-
-            // Check for cookie-based auth
-            if let cookies = http.value(forHTTPHeaderField: "Set-Cookie"),
-               cookies.contains("session") {
-                // Cookie auth - we'll use cookie jar
-                authToken = "cookie"
-                tokenExpiry = Date().addingTimeInterval(3600)
-                log("Scrypted: Authenticated successfully (cookie)")
-                return
-            }
-
-            // Assume success if we got 200/302
-            authToken = "basic"
-            tokenExpiry = Date().addingTimeInterval(3600)
-            log("Scrypted: Authenticated successfully")
-        } else if http.statusCode == 401 {
-            throw PluginError.authenticationFailed("Invalid username or password")
-        } else {
-            throw PluginError.authenticationFailed("Login failed with status \(http.statusCode)")
-        }
-    }
-
-    private func ensureAuthenticated() async throws {
-        if authToken == nil || (tokenExpiry != nil && Date() > tokenExpiry!) {
-            try await authenticate()
-        }
-    }
-
-    private func fetchDeviceState(deviceId: String) async throws -> [String: Any] {
-        try await ensureAuthenticated()
-        guard let host = host else { throw PluginError.notConfigured }
-
-        guard let url = URL(string: "\(host)/endpoint/@scrypted/core/public/\(deviceId)/state") else {
-            throw PluginError.networkError(NSError(domain: "Scrypted", code: -1))
-        }
-
-        var request = URLRequest(url: url)
-        request.setValue("application/json", forHTTPHeaderField: "Accept")
-        if let u = username, let p = password {
-            let credentials = "\(u):\(p)".data(using: .utf8)!.base64EncodedString()
-            request.setValue("Basic \(credentials)", forHTTPHeaderField: "Authorization")
-        }
-
-        let session = createInsecureSession()
-        let (data, response) = try await session.data(for: request)
-
-        guard let http = response as? HTTPURLResponse, http.statusCode == 200,
-              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
-            // Return cached info if available
-            if let device = cachedDevices.first(where: { $0.id == deviceId }) {
-                return device.info
-            }
-            return ["id": deviceId, "source": "scrypted"]
-        }
-
-        return json
-    }
-
-    private func createInsecureSession() -> URLSession {
-        let config = URLSessionConfiguration.default
-        config.timeoutIntervalForRequest = 30
-        return URLSession(configuration: config, delegate: InsecureURLSessionDelegate(), delegateQueue: nil)
-    }
-}
-
-// Scrypted Models
-struct ScryptedDevice {
-    let id: String
-    let name: String
-    let room: String?
-    let interfaces: [String]
-    let info: [String: Any]
-
-    func toUnified() -> UnifiedDevice {
-        let type: String
-        if interfaces.contains("Camera") || interfaces.contains("VideoCamera") {
-            type = "camera"
-        } else if interfaces.contains("Light") || interfaces.contains("OnOff") && name.lowercased().contains("light") {
-            type = "light"
-        } else if interfaces.contains("Lock") {
-            type = "lock"
-        } else if interfaces.contains("MotionSensor") {
-            type = "motion_sensor"
-        } else if interfaces.contains("Thermometer") || interfaces.contains("TemperatureSetting") {
-            type = "thermostat"
-        } else if interfaces.contains("Doorbell") {
-            type = "doorbell"
-        } else if interfaces.contains("OnOff") {
-            type = "switch"
-        } else {
-            type = "unknown"
-        }
-
-        return UnifiedDevice(
-            id: id,
-            name: name,
-            room: room,
-            type: type,
-            source: .scrypted,
-            isReachable: true,
-            manufacturer: "Scrypted",
-            model: interfaces.first ?? "Device"
-        )
-    }
-}
-
-struct ScryptedCamera {
-    let id: String
-    let name: String
-    let room: String?
-    let hasMotionSensor: Bool
-    let hasAudioDetection: Bool
-    let isOnline: Bool
-}
-
-// URL Session delegate to allow self-signed certificates (common for local Scrypted)
-class InsecureURLSessionDelegate: NSObject, URLSessionDelegate {
-    func urlSession(_ session: URLSession, didReceive challenge: URLAuthenticationChallenge, completionHandler: @escaping (URLSession.AuthChallengeDisposition, URLCredential?) -> Void) {
-        if challenge.protectionSpace.authenticationMethod == NSURLAuthenticationMethodServerTrust,
-           let serverTrust = challenge.protectionSpace.serverTrust {
-            completionHandler(.useCredential, URLCredential(trust: serverTrust))
-        } else {
-            completionHandler(.performDefaultHandling, nil)
-        }
-    }
-}
-
-// MARK: - Lightweight MQTT Client (using Network framework)
-
-/// Minimal MQTT 3.1.1 client for Scrypted integration
-/// No external dependencies - uses Apple's Network framework
-class MQTTClient {
-    enum MQTTError: Error, LocalizedError {
-        case connectionFailed(String)
-        case notConnected
-        case timeout
-        case protocolError(String)
-
-        var errorDescription: String? {
-            switch self {
-            case .connectionFailed(let msg): return "MQTT connection failed: \(msg)"
-            case .notConnected: return "MQTT not connected"
-            case .timeout: return "MQTT connection timeout"
-            case .protocolError(let msg): return "MQTT protocol error: \(msg)"
-            }
-        }
-    }
-
-    enum ConnectionState {
-        case disconnected
-        case connecting
-        case connected
-    }
-
-    // MQTT Packet Types
-    private enum PacketType: UInt8 {
-        case connect = 0x10
-        case connack = 0x20
-        case publish = 0x30
-        case puback = 0x40
-        case subscribe = 0x82
-        case suback = 0x90
-        case pingreq = 0xC0
-        case pingresp = 0xD0
-        case disconnect = 0xE0
-    }
-
-    private var connection: NWConnection?
-    private var state: ConnectionState = .disconnected
-    private let lock = NSLock()
-    private var messageHandler: ((String, Data) -> Void)?
-    private var stateHandler: ((ConnectionState) -> Void)?
-    private var nextPacketId: UInt16 = 1
-    private var pingTimer: Timer?
-    private let queue = DispatchQueue(label: "mqtt.client", qos: .userInitiated)
-
-    var isConnected: Bool {
-        lock.lock()
-        defer { lock.unlock() }
-        return state == .connected
-    }
-
-    func connect(host: String, port: UInt16 = 1883, username: String? = nil, password: String? = nil,
-                 clientId: String = "HomeMCPBridge-\(UUID().uuidString.prefix(8))",
-                 onMessage: @escaping (String, Data) -> Void,
-                 onStateChange: ((ConnectionState) -> Void)? = nil) {
-
-        lock.lock()
-        if state != .disconnected {
-            lock.unlock()
-            return
-        }
-        state = .connecting
-        lock.unlock()
-
-        messageHandler = onMessage
-        stateHandler = onStateChange
-        stateHandler?(.connecting)
-
-        let nwHost = NWEndpoint.Host(host)
-        let nwPort = NWEndpoint.Port(rawValue: port)!
-
-        connection = NWConnection(host: nwHost, port: nwPort, using: .tcp)
-
-        connection?.stateUpdateHandler = { [weak self] newState in
-            guard let self = self else { return }
-            switch newState {
-            case .ready:
-                log("MQTT: TCP connected to \(host):\(port)")
-                self.sendConnect(clientId: clientId, username: username, password: password)
-                self.receiveLoop()
-            case .failed(let error):
-                log("MQTT: Connection failed - \(error.localizedDescription)")
-                self.handleDisconnect()
-            case .cancelled:
-                log("MQTT: Connection cancelled")
-                self.handleDisconnect()
-            default:
-                break
-            }
-        }
-
-        connection?.start(queue: queue)
-
-        // Timeout after 10 seconds
-        queue.asyncAfter(deadline: .now() + 10) { [weak self] in
-            guard let self = self else { return }
-            self.lock.lock()
-            if self.state == .connecting {
-                self.lock.unlock()
-                log("MQTT: Connection timeout")
-                self.disconnect()
-            } else {
-                self.lock.unlock()
-            }
-        }
-    }
-
-    func disconnect() {
-        lock.lock()
-        guard state != .disconnected else {
-            lock.unlock()
-            return
-        }
-        lock.unlock()
-
-        // Send DISCONNECT packet
-        let packet = Data([PacketType.disconnect.rawValue, 0x00])
-        connection?.send(content: packet, completion: .contentProcessed { _ in })
-
-        handleDisconnect()
-    }
-
-    func subscribe(to topics: [String]) {
-        guard isConnected else { return }
-
-        var packet = Data()
-
-        // Fixed header - SUBSCRIBE (0x82)
-        packet.append(PacketType.subscribe.rawValue)
-
-        // Variable header + payload placeholder
-        var variableHeader = Data()
-        let packetId = getNextPacketId()
-        variableHeader.append(UInt8(packetId >> 8))
-        variableHeader.append(UInt8(packetId & 0xFF))
-
-        // Payload - topics with QoS 0
-        var payload = Data()
-        for topic in topics {
-            let topicData = topic.data(using: .utf8) ?? Data()
-            payload.append(UInt8(topicData.count >> 8))
-            payload.append(UInt8(topicData.count & 0xFF))
-            payload.append(topicData)
-            payload.append(0x00) // QoS 0
-        }
-
-        variableHeader.append(payload)
-
-        // Remaining length
-        packet.append(contentsOf: encodeRemainingLength(variableHeader.count))
-        packet.append(variableHeader)
-
-        connection?.send(content: packet, completion: .contentProcessed { error in
-            if let error = error {
-                log("MQTT: Subscribe send error - \(error.localizedDescription)")
-            } else {
-                log("MQTT: Subscribed to \(topics.count) topic(s)")
-            }
-        })
-    }
-
-    // MARK: - Private Methods
-
-    private func sendConnect(clientId: String, username: String?, password: String?) {
-        var packet = Data()
-
-        // Fixed header
-        packet.append(PacketType.connect.rawValue)
-
-        // Variable header
-        var variableHeader = Data()
-
-        // Protocol name "MQTT"
-        variableHeader.append(contentsOf: [0x00, 0x04])
-        variableHeader.append("MQTT".data(using: .utf8)!)
-
-        // Protocol level (4 = MQTT 3.1.1)
-        variableHeader.append(0x04)
-
-        // Connect flags
-        var flags: UInt8 = 0x02 // Clean session
-        if username != nil { flags |= 0x80 }
-        if password != nil { flags |= 0x40 }
-        variableHeader.append(flags)
-
-        // Keep alive (60 seconds)
-        variableHeader.append(contentsOf: [0x00, 0x3C])
-
-        // Payload
-        var payload = Data()
-
-        // Client ID
-        let clientIdData = clientId.data(using: .utf8) ?? Data()
-        payload.append(UInt8(clientIdData.count >> 8))
-        payload.append(UInt8(clientIdData.count & 0xFF))
-        payload.append(clientIdData)
-
-        // Username
-        if let username = username {
-            let userData = username.data(using: .utf8) ?? Data()
-            payload.append(UInt8(userData.count >> 8))
-            payload.append(UInt8(userData.count & 0xFF))
-            payload.append(userData)
-        }
-
-        // Password
-        if let password = password {
-            let passData = password.data(using: .utf8) ?? Data()
-            payload.append(UInt8(passData.count >> 8))
-            payload.append(UInt8(passData.count & 0xFF))
-            payload.append(passData)
-        }
-
-        variableHeader.append(payload)
-
-        // Remaining length
-        packet.append(contentsOf: encodeRemainingLength(variableHeader.count))
-        packet.append(variableHeader)
-
-        connection?.send(content: packet, completion: .contentProcessed { error in
-            if let error = error {
-                log("MQTT: Connect send error - \(error.localizedDescription)")
-            }
-        })
-    }
-
-    private func receiveLoop() {
-        connection?.receive(minimumIncompleteLength: 2, maximumLength: 65536) { [weak self] content, _, isComplete, error in
-            guard let self = self else { return }
-
-            if let error = error {
-                log("MQTT: Receive error - \(error.localizedDescription)")
-                self.handleDisconnect()
-                return
-            }
-
-            if let data = content, !data.isEmpty {
-                self.processPacket(data)
-            }
-
-            if isComplete {
-                self.handleDisconnect()
-            } else if self.isConnected || self.state == .connecting {
-                self.receiveLoop()
-            }
-        }
-    }
-
-    private func processPacket(_ data: Data) {
-        guard data.count >= 2 else { return }
-
-        let packetType = data[0] & 0xF0
-
-        switch packetType {
-        case PacketType.connack.rawValue:
-            handleConnack(data)
-        case PacketType.publish.rawValue:
-            handlePublish(data)
-        case PacketType.suback.rawValue:
-            log("MQTT: SUBACK received")
-        case PacketType.pingresp.rawValue:
-            // Ping response received
-            break
-        default:
-            break
-        }
-    }
-
-    private func handleConnack(_ data: Data) {
-        guard data.count >= 4 else { return }
-
-        let returnCode = data[3]
-        if returnCode == 0 {
-            lock.lock()
-            state = .connected
-            lock.unlock()
-
-            log("MQTT: Connected successfully")
-            stateHandler?(.connected)
-
-            // Start ping timer
-            DispatchQueue.main.async { [weak self] in
-                self?.pingTimer = Timer.scheduledTimer(withTimeInterval: 30, repeats: true) { [weak self] _ in
-                    self?.sendPing()
-                }
-            }
-        } else {
-            let errorMsg: String
-            switch returnCode {
-            case 1: errorMsg = "Unacceptable protocol version"
-            case 2: errorMsg = "Identifier rejected"
-            case 3: errorMsg = "Server unavailable"
-            case 4: errorMsg = "Bad username or password"
-            case 5: errorMsg = "Not authorized"
-            default: errorMsg = "Unknown error (\(returnCode))"
-            }
-            log("MQTT: Connection refused - \(errorMsg)")
-            handleDisconnect()
-        }
-    }
-
-    private func handlePublish(_ data: Data) {
-        guard data.count >= 4 else { return }
-
-        // Decode remaining length
-        var index = 1
-        var remainingLength = 0
-        var multiplier = 1
-        while index < data.count {
-            let byte = Int(data[index])
-            remainingLength += (byte & 127) * multiplier
-            multiplier *= 128
-            index += 1
-            if byte & 128 == 0 { break }
-        }
-
-        guard index + 2 <= data.count else { return }
-
-        // Topic length
-        let topicLength = Int(data[index]) << 8 | Int(data[index + 1])
-        index += 2
-
-        guard index + topicLength <= data.count else { return }
-
-        // Topic
-        let topicData = data[index..<(index + topicLength)]
-        guard let topic = String(data: topicData, encoding: .utf8) else { return }
-        index += topicLength
-
-        // QoS check (bits 1-2 of first byte)
-        let qos = (data[0] & 0x06) >> 1
-        if qos > 0 && index + 2 <= data.count {
-            // Skip packet ID for QoS > 0
-            index += 2
-        }
-
-        // Payload
-        let payload = data[index...]
-
-        messageHandler?(topic, Data(payload))
-    }
-
-    private func sendPing() {
-        guard isConnected else { return }
-        let packet = Data([PacketType.pingreq.rawValue, 0x00])
-        connection?.send(content: packet, completion: .contentProcessed { _ in })
-    }
-
-    private func handleDisconnect() {
-        pingTimer?.invalidate()
-        pingTimer = nil
-
-        connection?.cancel()
-        connection = nil
-
-        lock.lock()
-        state = .disconnected
-        lock.unlock()
-
-        stateHandler?(.disconnected)
-    }
-
-    private func getNextPacketId() -> UInt16 {
-        lock.lock()
-        defer { lock.unlock() }
-        let id = nextPacketId
-        nextPacketId = nextPacketId == UInt16.max ? 1 : nextPacketId + 1
-        return id
-    }
-
-    private func encodeRemainingLength(_ length: Int) -> [UInt8] {
-        var bytes: [UInt8] = []
-        var x = length
-        repeat {
-            var byte = UInt8(x % 128)
-            x /= 128
-            if x > 0 { byte |= 128 }
-            bytes.append(byte)
-        } while x > 0
-        return bytes
-    }
-}
-
-// MARK: - Scrypted MQTT Manager
-
-/// Manages MQTT connection to Scrypted for real-time events and auto-discovery
-class ScryptedMQTTManager {
-    static let shared = ScryptedMQTTManager()
-
-    private let mqttClient = MQTTClient()
-    private let defaults = UserDefaults.standard
-    private let lock = NSLock()
-
-    // Settings keys
-    private let hostKey = "scrypted.mqtt.host"
-    private let portKey = "scrypted.mqtt.port"
-    private let usernameKey = "scrypted.mqtt.username"
-    private let passwordKey = "scrypted.mqtt.password"
-    private let enabledKey = "scrypted.mqtt.enabled"
-
-    // Discovered devices
-    private var discoveredCameras: [String: ScryptedMQTTCamera] = [:]  // keyed by device ID
-    private var discoveredSensors: [String: ScryptedMQTTSensor] = [:]
-    private var deviceNameMap: [String: String] = [:]  // device ID -> friendly name
-
-    struct ScryptedMQTTCamera {
-        let id: String              // Scrypted device ID
-        var name: String            // Friendly name (defaults to ID)
-        var motionDetected: Bool = false
-        var lastMotionTime: Date?
-        var hasObjectDetection: Bool = false
-        var lastDetections: [String] = []  // e.g., ["person", "car"]
-    }
-
-    struct ScryptedMQTTSensor {
-        let name: String
-        let type: String  // "motion", "doorbell", "contact"
-        var state: Bool = false
-        var lastEventTime: Date?
-    }
-
-    var isEnabled: Bool {
-        get { defaults.bool(forKey: enabledKey) }
-        set { defaults.set(newValue, forKey: enabledKey) }
-    }
-
-    var host: String? {
-        get { defaults.string(forKey: hostKey) }
-        set { defaults.set(newValue, forKey: hostKey) }
-    }
-
-    var port: Int {
-        get { defaults.integer(forKey: portKey).nonZeroOr(1883) }
-        set { defaults.set(newValue, forKey: portKey) }
-    }
-
-    var username: String? {
-        get { CredentialManager.shared.retrieve(key: "mqtt_username", plugin: "scrypted") }
-        set {
-            if let value = newValue {
-                CredentialManager.shared.store(key: "mqtt_username", value: value, plugin: "scrypted")
-            } else {
-                CredentialManager.shared.delete(key: "mqtt_username", plugin: "scrypted")
-            }
-        }
-    }
-
-    var password: String? {
-        get { CredentialManager.shared.retrieve(key: "mqtt_password", plugin: "scrypted") }
-        set {
-            if let value = newValue {
-                CredentialManager.shared.store(key: "mqtt_password", value: value, plugin: "scrypted")
-            } else {
-                CredentialManager.shared.delete(key: "mqtt_password", plugin: "scrypted")
-            }
-        }
-    }
-
-    var isConfigured: Bool {
-        guard let h = host, !h.isEmpty else { return false }
-        return true
-    }
-
-    var isConnected: Bool {
-        mqttClient.isConnected
-    }
-
-    func connect() {
-        guard isEnabled, isConfigured, let host = host else {
-            log("MQTT: Not configured or disabled")
-            return
-        }
-
-        guard !isConnected else {
-            log("MQTT: Already connected")
-            return
-        }
-
-        log("MQTT: Connecting to \(host):\(port)...")
-
-        mqttClient.connect(
-            host: host,
-            port: UInt16(port),
-            username: username,
-            password: password,
-            onMessage: { [weak self] topic, payload in
-                self?.handleMessage(topic: topic, payload: payload)
-            },
-            onStateChange: { [weak self] state in
-                switch state {
-                case .connected:
-                    self?.onConnected()
-                case .disconnected:
-                    log("MQTT: Disconnected")
-                case .connecting:
-                    break
-                }
-            }
-        )
-    }
-
-    func disconnect() {
-        mqttClient.disconnect()
-    }
-
-    func getDiscoveredCameras() -> [ScryptedMQTTCamera] {
-        lock.lock()
-        defer { lock.unlock() }
-        return Array(discoveredCameras.values)
-    }
-
-    func getDiscoveredSensors() -> [ScryptedMQTTSensor] {
-        lock.lock()
-        defer { lock.unlock() }
-        return Array(discoveredSensors.values)
-    }
-
-    // MARK: - Private Methods
-
-    private func onConnected() {
-        log("MQTT: Connected, subscribing to Scrypted topics...")
-
-        // Subscribe to ALL Scrypted device topics with wildcard
-        // Topic format: scrypted/<device-id>/<property>
-        // Using # wildcard to catch all properties and discover cameras automatically
-        mqttClient.subscribe(to: [
-            "scrypted/#",                      // All Scrypted topics (for discovery)
-            "homeassistant/+/+/config"         // Home Assistant auto-discovery (if enabled)
-        ])
-    }
-
-    private func handleMessage(topic: String, payload: Data) {
-        let parts = topic.split(separator: "/")
-        guard parts.count >= 2, parts[0] == "scrypted" else {
-            // Handle Home Assistant discovery format
-            if parts.count >= 4 && parts[0] == "homeassistant" {
-                handleHomeAssistantDiscovery(topic: topic, payload: payload)
-            }
-            return
-        }
-
-        let deviceId = String(parts[1])
-        let property = parts.count >= 3 ? String(parts[2]) : ""
-
-        // Auto-discover any device that publishes to scrypted/<id>/...
-        // If it has motionDetected, it's likely a camera
-        autoDiscoverDevice(deviceId: deviceId, property: property, payload: payload)
-
-        switch property {
-        case "motionDetected":
-            handleMotionDetected(device: deviceId, payload: payload)
-        case "ObjectDetector":
-            handleObjectDetection(device: deviceId, payload: payload)
-        case "binaryState":
-            handleBinaryState(device: deviceId, payload: payload)
-        case "online":
-            handleOnlineState(device: deviceId, payload: payload)
-        case "name":
-            handleDeviceName(device: deviceId, payload: payload)
-        case "interfaces":
-            handleDeviceInterfaces(device: deviceId, payload: payload)
-        default:
-            break
-        }
-    }
-
-    private func autoDiscoverDevice(deviceId: String, property: String, payload: Data) {
-        // Camera-related properties that indicate this is a camera
-        let cameraProperties = ["motionDetected", "ObjectDetector", "recording", "recordingActive",
-                                "picture", "pictureUrl", "videoStreamUrl", "interfaces"]
-
-        // If device ID looks like a number (Scrypted uses numeric IDs) and we see camera-like properties
-        if let _ = Int(deviceId), cameraProperties.contains(property) {
-            lock.lock()
-            if discoveredCameras[deviceId] == nil {
-                let friendlyName = deviceNameMap[deviceId] ?? deviceId
-                discoveredCameras[deviceId] = ScryptedMQTTCamera(id: deviceId, name: friendlyName)
-                log("MQTT: Auto-discovered camera \(deviceId) via \(property)")
-            }
-            lock.unlock()
-        }
-    }
-
-    private func handleDeviceName(device: String, payload: Data) {
-        guard let name = String(data: payload, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines),
-              !name.isEmpty else { return }
-
-        lock.lock()
-        deviceNameMap[device] = name
-        // Update camera name if already discovered
-        if discoveredCameras[device] != nil {
-            discoveredCameras[device]?.name = name
-            log("MQTT: Updated camera \(device) name to '\(name)'")
-        }
-        lock.unlock()
-    }
-
-    private func handleDeviceInterfaces(device: String, payload: Data) {
-        // Interfaces can be JSON array like ["Camera", "MotionSensor", "VideoCamera"]
-        // or comma-separated string
-        let payloadStr = String(data: payload, encoding: .utf8) ?? ""
-
-        var interfaces: [String] = []
-        if let json = try? JSONSerialization.jsonObject(with: payload) as? [String] {
-            interfaces = json
-        } else {
-            interfaces = payloadStr.components(separatedBy: ",").map { $0.trimmingCharacters(in: .whitespaces) }
-        }
-
-        // If it's a camera, auto-discover it
-        let isCamera = interfaces.contains { $0.lowercased().contains("camera") || $0.lowercased().contains("video") }
-        if isCamera {
-            lock.lock()
-            if discoveredCameras[device] == nil {
-                let friendlyName = deviceNameMap[device] ?? device
-                discoveredCameras[device] = ScryptedMQTTCamera(id: device, name: friendlyName)
-                log("MQTT: Discovered camera \(device) (\(friendlyName)) via interfaces")
-            }
-            lock.unlock()
-        }
-    }
-
-    private func handleMotionDetected(device: String, payload: Data) {
-        let payloadStr = String(data: payload, encoding: .utf8) ?? ""
-        let detected = payloadStr == "true" || payloadStr == "1" || payloadStr == "ON"
-
-        lock.lock()
-        if discoveredCameras[device] == nil {
-            let friendlyName = deviceNameMap[device] ?? device
-            discoveredCameras[device] = ScryptedMQTTCamera(id: device, name: friendlyName)
-        }
-        discoveredCameras[device]?.motionDetected = detected
-        if detected {
-            discoveredCameras[device]?.lastMotionTime = Date()
-        }
-        let cameraName = discoveredCameras[device]?.name ?? device
-        lock.unlock()
-
-        log("MQTT: \(cameraName) motion \(detected ? "DETECTED" : "cleared")")
-
-        // Post to event system
-        postMotionEvent(device: device, detected: detected, type: "motion")
-    }
-
-    private func handleObjectDetection(device: String, payload: Data) {
-        // Payload format: {"detections":[{"className":"person","score":0.85,...}]}
-        guard let json = try? JSONSerialization.jsonObject(with: payload) as? [String: Any],
-              let detections = json["detections"] as? [[String: Any]] else {
-            return
-        }
-
-        let classNames = detections.compactMap { $0["className"] as? String }
-        guard !classNames.isEmpty else { return }
-
-        lock.lock()
-        if discoveredCameras[device] == nil {
-            let friendlyName = deviceNameMap[device] ?? device
-            discoveredCameras[device] = ScryptedMQTTCamera(id: device, name: friendlyName)
-        }
-        discoveredCameras[device]?.hasObjectDetection = true
-        discoveredCameras[device]?.lastDetections = classNames
-        discoveredCameras[device]?.lastMotionTime = Date()
-        let cameraName = discoveredCameras[device]?.name ?? device
-        lock.unlock()
-
-        log("MQTT: \(cameraName) detected: \(classNames.joined(separator: ", "))")
-
-        // Post event with detection details
-        for className in classNames {
-            postMotionEvent(device: device, detected: true, type: "object_\(className)")
-        }
-    }
-
-    private func handleBinaryState(device: String, payload: Data) {
-        let payloadStr = String(data: payload, encoding: .utf8) ?? ""
-        let state = payloadStr == "true" || payloadStr == "1" || payloadStr == "ON"
-
-        lock.lock()
-        // Could be a contact sensor or doorbell
-        if discoveredSensors[device] == nil {
-            discoveredSensors[device] = ScryptedMQTTSensor(name: device, type: "contact")
-        }
-        discoveredSensors[device]?.state = state
-        discoveredSensors[device]?.lastEventTime = Date()
-        lock.unlock()
-
-        log("MQTT: \(device) binary state: \(state)")
-
-        postMotionEvent(device: device, detected: state, type: "contact")
-    }
-
-    private func handleOnlineState(device: String, payload: Data) {
-        // Just log for now - could track device availability
-        let payloadStr = String(data: payload, encoding: .utf8) ?? ""
-        let online = payloadStr == "true" || payloadStr == "1"
-        log("MQTT: \(device) online: \(online)")
-    }
-
-    private func handleHomeAssistantDiscovery(topic: String, payload: Data) {
-        // Home Assistant MQTT discovery format
-        // homeassistant/<component>/<node_id>/config
-        guard let json = try? JSONSerialization.jsonObject(with: payload) as? [String: Any],
-              let name = json["name"] as? String else {
-            return
-        }
-
-        log("MQTT: HA Discovery - \(name)")
-
-        // Auto-register discovered devices
-        lock.lock()
-        if topic.contains("/camera/") || topic.contains("/image/") {
-            if discoveredCameras[name] == nil {
-                discoveredCameras[name] = ScryptedMQTTCamera(id: name, name: name)
-            }
-        } else if topic.contains("/binary_sensor/") {
-            if discoveredSensors[name] == nil {
-                let type = topic.contains("motion") ? "motion" : "contact"
-                discoveredSensors[name] = ScryptedMQTTSensor(name: name, type: type)
-            }
-        }
-        lock.unlock()
-    }
-
-    private func postMotionEvent(device: String, detected: Bool, type: String) {
-        // Create event and add to MotionSensorManager buffer
-        let event = MotionSensorManager.MotionEvent(
-            id: UUID().uuidString,
-            sensorName: device,
-            sensorId: "scrypted-\(device.lowercased().replacingOccurrences(of: " ", with: "-"))",
-            room: "Scrypted",
-            home: "Scrypted",
-            eventType: type,
-            detected: detected,
-            timestamp: Date()
-        )
-
-        MotionSensorManager.shared.addExternalEvent(event)
-
-        // Also post to MCPPost if enabled
-        MCPPostManager.shared.postMotionEvent(
-            sensorName: device,
-            sensorId: event.sensorId,
-            room: "Scrypted",
-            home: "Scrypted",
-            eventType: type,
-            detected: detected
-        )
-    }
-}
-
-// Helper extension
-private extension Int {
-    func nonZeroOr(_ defaultValue: Int) -> Int {
-        self != 0 ? self : defaultValue
     }
 }
 
@@ -2468,14 +770,6 @@ class MotionSensorManager: NSObject, HMAccessoryDelegate {
     func clearEvents() {
         lock.lock()
         eventBuffer.removeAll()
-        lock.unlock()
-    }
-
-    /// Add an event from external sources (like MQTT)
-    func addExternalEvent(_ event: MotionEvent) {
-        lock.lock()
-        eventBuffer.append(event)
-        if eventBuffer.count > maxEvents { eventBuffer.removeFirst() }
         lock.unlock()
     }
 
@@ -2997,7 +1291,7 @@ class MCPServer {
     private let tools: [[String: Any]] = [
         [
             "name": "list_devices",
-            "description": "List all devices from HomeKit and enabled plugins (Govee) with their names, rooms, types, source, and reachability status.",
+            "description": "List all HomeKit devices with their names, rooms, types, source, and reachability status.",
             "inputSchema": ["type": "object", "properties": [:], "required": []]
         ],
         [
@@ -3007,7 +1301,7 @@ class MCPServer {
         ],
         [
             "name": "get_device_state",
-            "description": "Get the current state of a device (on/off, brightness, color, etc.). Works with HomeKit and Govee devices.",
+            "description": "Get the current state of a HomeKit device (on/off, brightness, color, etc.).",
             "inputSchema": [
                 "type": "object",
                 "properties": ["name": ["type": "string", "description": "The name of the device"]],
@@ -3016,7 +1310,7 @@ class MCPServer {
         ],
         [
             "name": "control_device",
-            "description": "Control a device. Works with HomeKit and Govee. Actions: on, off, toggle, brightness (0-100), color ({hue, saturation} for HomeKit, {r, g, b} for Govee), lock, unlock, open, close.",
+            "description": "Control a HomeKit device. Actions: on, off, toggle, brightness (0-100), color ({hue, saturation}), lock, unlock, open, close.",
             "inputSchema": [
                 "type": "object",
                 "properties": [
@@ -3079,36 +1373,6 @@ class MCPServer {
                 ],
                 "required": []
             ]
-        ],
-        // Scrypted NVR tools
-        [
-            "name": "scrypted_list_cameras",
-            "description": "List all cameras from Scrypted NVR with their capabilities (motion detection, audio, etc.).",
-            "inputSchema": ["type": "object", "properties": [:], "required": []]
-        ],
-        [
-            "name": "scrypted_capture_snapshot",
-            "description": "Capture a snapshot from a Scrypted camera. Returns base64-encoded JPEG image.",
-            "inputSchema": [
-                "type": "object",
-                "properties": [
-                    "camera_id": ["type": "string", "description": "The Scrypted device ID of the camera"],
-                    "camera_name": ["type": "string", "description": "The name of the camera (alternative to camera_id)"]
-                ],
-                "required": []
-            ]
-        ],
-        [
-            "name": "scrypted_get_camera_state",
-            "description": "Get the current state of a Scrypted camera including motion detection status.",
-            "inputSchema": [
-                "type": "object",
-                "properties": [
-                    "camera_id": ["type": "string", "description": "The Scrypted device ID of the camera"],
-                    "camera_name": ["type": "string", "description": "The name of the camera (alternative to camera_id)"]
-                ],
-                "required": []
-            ]
         ]
     ]
 
@@ -3166,29 +1430,19 @@ class MCPServer {
     private func handleToolCall(id: Int?, name: String, arguments: [String: Any]) {
         switch name {
         case "list_devices":
-            // Use PluginManager to get devices from all active plugins
-            let semaphore = DispatchSemaphore(value: 0)
-            var deviceDicts: [[String: Any]] = []
-
-            Task {
-                let devices = await PluginManager.shared.listAllDevices()
-                deviceDicts = devices.map { d -> [String: Any] in
-                    [
-                        "id": d.id,
-                        "name": d.name,
-                        "room": d.room ?? "Unknown",
-                        "type": d.type,
-                        "reachable": d.isReachable,
-                        "source": d.source.rawValue,
-                        "manufacturer": d.manufacturer ?? "Unknown",
-                        "model": d.model ?? "Unknown"
-                    ]
-                }
-                semaphore.signal()
+            let deviceDicts = homeKit.listDevices().map { d -> [String: Any] in
+                [
+                    "id": d["id"] as? String ?? "",
+                    "name": d["name"] as? String ?? "",
+                    "room": d["room"] as? String ?? "Unknown",
+                    "type": d["type"] as? String ?? "unknown",
+                    "reachable": d["reachable"] as? Bool ?? false,
+                    "source": "HomeKit",
+                    "manufacturer": d["manufacturer"] as? String ?? "Unknown",
+                    "model": d["model"] as? String ?? "Unknown"
+                ]
             }
-
-            _ = semaphore.wait(timeout: .now() + 30)
-            log("  -> Found \(deviceDicts.count) devices from all plugins")
+            log("  -> Found \(deviceDicts.count) devices")
             respondToolResult(id: id, result: ["devices": deviceDicts, "count": deviceDicts.count])
 
         case "list_rooms":
@@ -3207,16 +1461,17 @@ class MCPServer {
                 return
             }
 
+            guard homeKit.hasDevice(name: deviceName) else {
+                respondToolResult(id: id, result: ["error": "Device not found: \(deviceName)", "success": false])
+                return
+            }
+
             let semaphore = DispatchSemaphore(value: 0)
             var result: [String: Any] = [:]
 
-            Task {
-                do {
-                    result = try await PluginManager.shared.getDeviceState(name: deviceName)
-                    result["success"] = true
-                } catch {
-                    result = ["error": error.localizedDescription, "success": false]
-                }
+            homeKit.getDeviceState(name: deviceName) { state in
+                result = state
+                result["success"] = true
                 semaphore.signal()
             }
 
@@ -3231,23 +1486,23 @@ class MCPServer {
                 return
             }
 
+            guard homeKit.hasDevice(name: deviceName) else {
+                respondToolResult(id: id, result: ["error": "Device not found: \(deviceName)", "success": false])
+                return
+            }
+
             let value = arguments["value"]
 
             let semaphore = DispatchSemaphore(value: 0)
             var result: [String: Any] = [:]
 
-            Task {
-                do {
-                    let controlResult = try await PluginManager.shared.controlDevice(name: deviceName, action: action, value: value)
-                    result = [
-                        "success": controlResult.success,
-                        "action": controlResult.action,
-                        "newState": controlResult.newState ?? [:],
-                        "error": controlResult.error as Any
-                    ]
-                } catch {
-                    result = ["error": error.localizedDescription, "success": false]
-                }
+            homeKit.controlDevice(name: deviceName, action: action, value: value) { res in
+                result = [
+                    "success": res["success"] as? Bool ?? false,
+                    "action": action,
+                    "newState": res,
+                    "error": res["error"] as? String ?? NSNull()
+                ]
                 semaphore.signal()
             }
 
@@ -3347,159 +1602,6 @@ class MCPServer {
                 "cleared": shouldClear
             ])
 
-        // Scrypted NVR tools
-        case "scrypted_list_cameras":
-            guard let scryptedPlugin = PluginManager.shared.plugin(withId: "scrypted") as? ScryptedPlugin else {
-                respondToolResult(id: id, result: ["error": "Scrypted plugin not available", "success": false])
-                return
-            }
-
-            if !scryptedPlugin.isConfigured {
-                respondToolResult(id: id, result: [
-                    "error": "Scrypted plugin not configured. Use configure_plugin to set host, username, and password.",
-                    "success": false
-                ])
-                return
-            }
-
-            var result: [String: Any] = [:]
-            let semaphore = DispatchSemaphore(value: 0)
-            Task {
-                do {
-                    let cameras = try await scryptedPlugin.listCameras()
-                    result = [
-                        "cameras": cameras.map { cam in
-                            [
-                                "id": cam.id,
-                                "name": cam.name,
-                                "room": cam.room ?? "Unknown",
-                                "hasMotionSensor": cam.hasMotionSensor,
-                                "hasAudioDetection": cam.hasAudioDetection,
-                                "isOnline": cam.isOnline
-                            ]
-                        },
-                        "count": cameras.count,
-                        "success": true
-                    ]
-                } catch {
-                    result = ["error": error.localizedDescription, "success": false]
-                }
-                semaphore.signal()
-            }
-            _ = semaphore.wait(timeout: .now() + 30)
-            log("  -> Found \(result["count"] ?? 0) Scrypted cameras")
-            respondToolResult(id: id, result: result)
-
-        case "scrypted_capture_snapshot":
-            guard let scryptedPlugin = PluginManager.shared.plugin(withId: "scrypted") as? ScryptedPlugin else {
-                respondToolResult(id: id, result: ["error": "Scrypted plugin not available", "success": false])
-                return
-            }
-
-            if !scryptedPlugin.isConfigured {
-                respondToolResult(id: id, result: [
-                    "error": "Scrypted plugin not configured. Use configure_plugin to set host, username, and password.",
-                    "success": false
-                ])
-                return
-            }
-
-            // Get camera ID from arguments (either by ID or name)
-            var cameraId: String? = arguments["camera_id"] as? String
-            if cameraId == nil, let cameraName = arguments["camera_name"] as? String {
-                // Look up camera ID by name
-                let semaphore = DispatchSemaphore(value: 0)
-                Task {
-                    do {
-                        let cameras = try await scryptedPlugin.listCameras()
-                        if let camera = cameras.first(where: { $0.name.lowercased() == cameraName.lowercased() }) {
-                            cameraId = camera.id
-                        }
-                    } catch {}
-                    semaphore.signal()
-                }
-                _ = semaphore.wait(timeout: .now() + 10)
-            }
-
-            guard let finalCameraId = cameraId else {
-                respondToolResult(id: id, result: ["error": "Camera not found. Provide camera_id or valid camera_name.", "success": false])
-                return
-            }
-
-            var result: [String: Any] = [:]
-            let semaphore = DispatchSemaphore(value: 0)
-            Task {
-                do {
-                    let imageData = try await scryptedPlugin.captureSnapshot(cameraId: finalCameraId)
-                    let base64 = imageData.base64EncodedString()
-                    result = [
-                        "success": true,
-                        "camera_id": finalCameraId,
-                        "image": base64,
-                        "contentType": "image/jpeg",
-                        "size": imageData.count
-                    ]
-                } catch {
-                    result = ["error": error.localizedDescription, "success": false]
-                }
-                semaphore.signal()
-            }
-            _ = semaphore.wait(timeout: .now() + 30)
-            log("  -> Scrypted snapshot captured: \(result["success"] as? Bool ?? false)")
-            respondToolResult(id: id, result: result)
-
-        case "scrypted_get_camera_state":
-            guard let scryptedPlugin = PluginManager.shared.plugin(withId: "scrypted") as? ScryptedPlugin else {
-                respondToolResult(id: id, result: ["error": "Scrypted plugin not available", "success": false])
-                return
-            }
-
-            if !scryptedPlugin.isConfigured {
-                respondToolResult(id: id, result: [
-                    "error": "Scrypted plugin not configured. Use configure_plugin to set host, username, and password.",
-                    "success": false
-                ])
-                return
-            }
-
-            // Get camera ID from arguments (either by ID or name)
-            var cameraId: String? = arguments["camera_id"] as? String
-            if cameraId == nil, let cameraName = arguments["camera_name"] as? String {
-                let semaphore = DispatchSemaphore(value: 0)
-                Task {
-                    do {
-                        let cameras = try await scryptedPlugin.listCameras()
-                        if let camera = cameras.first(where: { $0.name.lowercased() == cameraName.lowercased() }) {
-                            cameraId = camera.id
-                        }
-                    } catch {}
-                    semaphore.signal()
-                }
-                _ = semaphore.wait(timeout: .now() + 10)
-            }
-
-            guard let finalCameraId = cameraId else {
-                respondToolResult(id: id, result: ["error": "Camera not found. Provide camera_id or valid camera_name.", "success": false])
-                return
-            }
-
-            var result: [String: Any] = [:]
-            let semaphore = DispatchSemaphore(value: 0)
-            Task {
-                do {
-                    let state = try await scryptedPlugin.getMotionState(cameraId: finalCameraId)
-                    result = state
-                    result["success"] = true
-                    result["camera_id"] = finalCameraId
-                } catch {
-                    result = ["error": error.localizedDescription, "success": false]
-                }
-                semaphore.signal()
-            }
-            _ = semaphore.wait(timeout: .now() + 15)
-            log("  -> Scrypted camera state for '\(finalCameraId)'")
-            respondToolResult(id: id, result: result)
-
         default:
             respondToolResult(id: id, result: ["error": "Unknown tool: \(name)"])
         }
@@ -3589,7 +1691,6 @@ extension Notification.Name {
 class StatusViewController: UIViewController {
     private var sourcesStackView: UIStackView!
     private var totalDevicesLabel: UILabel!
-    private var linkedDevicesLabel: UILabel!
 
     override func viewDidLoad() {
         super.viewDidLoad()
@@ -3641,32 +1742,12 @@ class StatusViewController: UIViewController {
         sourcesHeader.translatesAutoresizingMaskIntoConstraints = false
         contentView.addSubview(sourcesHeader)
 
-        // Sources stack view (HomeKit + plugins all in same style)
+        // Sources stack view
         sourcesStackView = UIStackView()
         sourcesStackView.axis = .vertical
         sourcesStackView.spacing = 8
         sourcesStackView.translatesAutoresizingMaskIntoConstraints = false
         contentView.addSubview(sourcesStackView)
-
-        // Separator
-        let separator = UIView()
-        separator.backgroundColor = .separator
-        separator.translatesAutoresizingMaskIntoConstraints = false
-        contentView.addSubview(separator)
-
-        // Linked Devices Info
-        let linkedHeader = UILabel()
-        linkedHeader.text = "Device Links"
-        linkedHeader.font = .boldSystemFont(ofSize: 16)
-        linkedHeader.translatesAutoresizingMaskIntoConstraints = false
-        contentView.addSubview(linkedHeader)
-
-        linkedDevicesLabel = UILabel()
-        linkedDevicesLabel.font = .systemFont(ofSize: 14)
-        linkedDevicesLabel.textColor = .secondaryLabel
-        linkedDevicesLabel.numberOfLines = 0
-        linkedDevicesLabel.translatesAutoresizingMaskIntoConstraints = false
-        contentView.addSubview(linkedDevicesLabel)
 
         NSLayoutConstraint.activate([
             scrollView.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
@@ -3696,19 +1777,7 @@ class StatusViewController: UIViewController {
             sourcesStackView.topAnchor.constraint(equalTo: sourcesHeader.bottomAnchor, constant: 12),
             sourcesStackView.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: 20),
             sourcesStackView.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -20),
-
-            separator.topAnchor.constraint(equalTo: sourcesStackView.bottomAnchor, constant: 20),
-            separator.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: 20),
-            separator.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -20),
-            separator.heightAnchor.constraint(equalToConstant: 1),
-
-            linkedHeader.topAnchor.constraint(equalTo: separator.bottomAnchor, constant: 16),
-            linkedHeader.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: 20),
-
-            linkedDevicesLabel.topAnchor.constraint(equalTo: linkedHeader.bottomAnchor, constant: 4),
-            linkedDevicesLabel.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: 20),
-            linkedDevicesLabel.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -20),
-            linkedDevicesLabel.bottomAnchor.constraint(equalTo: contentView.bottomAnchor, constant: -20)
+            sourcesStackView.bottomAnchor.constraint(equalTo: contentView.bottomAnchor, constant: -20)
         ])
     }
 
@@ -3838,61 +1907,7 @@ class StatusViewController: UIViewController {
         )
         sourcesStackView.addArrangedSubview(homeKitCard)
 
-        // Plugin sources
-        let plugins = PluginManager.shared.allPlugins().filter { $0.identifier != "homekit" }
-        for plugin in plugins {
-            let isActive = plugin.isEnabled && plugin.isConfigured
-            let status: String
-            let statusColor: UIColor
-
-            if isActive {
-                status = "Active"
-                statusColor = .systemGreen
-            } else if plugin.isEnabled && !plugin.isConfigured {
-                status = "Not Configured"
-                statusColor = .systemOrange
-            } else {
-                status = "Disabled"
-                statusColor = .secondaryLabel
-            }
-
-            // Create card with 0 devices initially
-            let card = createSourceCard(
-                name: plugin.displayName,
-                icon: "puzzlepiece.extension.fill",
-                deviceCount: 0,
-                status: status,
-                statusColor: statusColor
-            )
-            sourcesStackView.addArrangedSubview(card)
-
-            // Update device count asynchronously if active
-            if isActive {
-                Task {
-                    if let devices = try? await plugin.listDevices() {
-                        await MainActor.run {
-                            totalDevices += devices.count
-                            self.totalDevicesLabel.text = "\(totalDevices)"
-
-                            // Update the count label in the card
-                            if let countLabel = card.subviews.compactMap({ $0 as? UILabel }).first(where: { $0.text?.contains("devices") == true }) {
-                                countLabel.text = "\(devices.count) devices"
-                            }
-                        }
-                    }
-                }
-            }
-        }
-
         totalDevicesLabel.text = "\(totalDevices)"
-
-        // Device links
-        let links = DeviceLinkManager.shared.getAllLinks()
-        if links.isEmpty {
-            linkedDevicesLabel.text = "No devices linked. Tap (i) on a device in the Devices tab to link it with a device from another source."
-        } else {
-            linkedDevicesLabel.text = "\(links.count) device link(s) configured"
-        }
     }
 }
 
@@ -3984,87 +1999,6 @@ class SetupViewController: UIViewController {
         ])
         lastView = sep1
 
-        // Govee Plugin Setup
-        let goveeHeader = createSectionHeader("Govee Plugin Setup")
-        contentView.addSubview(goveeHeader)
-        NSLayoutConstraint.activate([
-            goveeHeader.topAnchor.constraint(equalTo: lastView.bottomAnchor, constant: 16),
-            goveeHeader.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: padding)
-        ])
-        lastView = goveeHeader
-
-        let goveeSteps = """
-1. Open the Govee app on your phone
-2. Go to Settings (Profile tab)
-3. Tap "About Us"
-4. Tap "Apply for API Key"
-5. Fill out the form and submit
-6. You'll receive your API key via email (usually within 24 hours)
-7. Enter the API key in the Plugins tab
-"""
-        let goveeDesc = createDescription(goveeSteps)
-        contentView.addSubview(goveeDesc)
-        NSLayoutConstraint.activate([
-            goveeDesc.topAnchor.constraint(equalTo: lastView.bottomAnchor, constant: 8),
-            goveeDesc.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: padding),
-            goveeDesc.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -padding)
-        ])
-        lastView = goveeDesc
-
-        // Separator
-        let sep2 = createSeparator()
-        contentView.addSubview(sep2)
-        NSLayoutConstraint.activate([
-            sep2.topAnchor.constraint(equalTo: lastView.bottomAnchor, constant: 16),
-            sep2.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: padding),
-            sep2.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -padding),
-            sep2.heightAnchor.constraint(equalToConstant: 1)
-        ])
-        lastView = sep2
-
-        // Scrypted Plugin Setup
-        let scryptedHeader = createSectionHeader("Scrypted NVR Plugin Setup")
-        contentView.addSubview(scryptedHeader)
-        NSLayoutConstraint.activate([
-            scryptedHeader.topAnchor.constraint(equalTo: lastView.bottomAnchor, constant: 16),
-            scryptedHeader.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: padding)
-        ])
-        lastView = scryptedHeader
-
-        let scryptedSteps = """
-1. Install and configure Scrypted on your network
-2. Note your Scrypted server URL (e.g., https://mac-mini.local:10443)
-3. Create an admin user in Scrypted if you haven't already
-4. Install the @scrypted/mqtt plugin in Scrypted
-5. Enable the built-in MQTT Broker in the MQTT plugin settings
-6. Enable MQTT on each camera you want to discover
-7. Go to Settings tab and configure Scrypted MQTT:
-   - Host: mac-mini.local (your Scrypted server)
-   - Port: 1883 (default MQTT port)
-   - Enable the connection
-
-Cameras are automatically discovered via MQTT - no manual configuration needed per camera!
-"""
-        let scryptedDesc = createDescription(scryptedSteps)
-        contentView.addSubview(scryptedDesc)
-        NSLayoutConstraint.activate([
-            scryptedDesc.topAnchor.constraint(equalTo: lastView.bottomAnchor, constant: 8),
-            scryptedDesc.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: padding),
-            scryptedDesc.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -padding)
-        ])
-        lastView = scryptedDesc
-
-        // Separator
-        let sep3 = createSeparator()
-        contentView.addSubview(sep3)
-        NSLayoutConstraint.activate([
-            sep3.topAnchor.constraint(equalTo: lastView.bottomAnchor, constant: 16),
-            sep3.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: padding),
-            sep3.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -padding),
-            sep3.heightAnchor.constraint(equalToConstant: 1)
-        ])
-        lastView = sep3
-
         // MCPPost Setup
         let mcpPostHeader = createSectionHeader("MCPPost (Event Broadcasting)")
         contentView.addSubview(mcpPostHeader)
@@ -4109,45 +2043,6 @@ Events are sent as JSON with this format:
             sep4.heightAnchor.constraint(equalToConstant: 1)
         ])
         lastView = sep4
-
-        // Device Linking
-        let linkHeader = createSectionHeader("Device Linking")
-        contentView.addSubview(linkHeader)
-        NSLayoutConstraint.activate([
-            linkHeader.topAnchor.constraint(equalTo: lastView.bottomAnchor, constant: 16),
-            linkHeader.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: padding)
-        ])
-        lastView = linkHeader
-
-        let linkSteps = """
-When you have the same device in both HomeKit and a plugin (like Govee), you can link them together so they're treated as one device.
-
-1. Go to the Devices tab
-2. Tap the (i) button on any device
-3. Select "Link Device..."
-4. Choose the corresponding device from another source
-
-Linked devices use the most capable source automatically (plugins usually have more features than HomeKit).
-"""
-        let linkDesc = createDescription(linkSteps)
-        contentView.addSubview(linkDesc)
-        NSLayoutConstraint.activate([
-            linkDesc.topAnchor.constraint(equalTo: lastView.bottomAnchor, constant: 8),
-            linkDesc.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: padding),
-            linkDesc.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -padding)
-        ])
-        lastView = linkDesc
-
-        // Separator
-        let sep5 = createSeparator()
-        contentView.addSubview(sep5)
-        NSLayoutConstraint.activate([
-            sep5.topAnchor.constraint(equalTo: lastView.bottomAnchor, constant: 16),
-            sep5.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: padding),
-            sep5.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -padding),
-            sep5.heightAnchor.constraint(equalToConstant: 1)
-        ])
-        lastView = sep5
 
         // App Settings Section
         let appSettingsHeader = createSectionHeader("App Settings")
@@ -4416,7 +2311,6 @@ class MainSplitController: UISplitViewController {
     enum SidebarItem: String, CaseIterable {
         case status = "Status"
         case devices = "Devices"
-        case plugins = "Plugins"
         case mcpPost = "MCPPost"
         case settings = "Settings"
         case log = "Log"
@@ -4425,7 +2319,6 @@ class MainSplitController: UISplitViewController {
             switch self {
             case .status: return UIImage(systemName: "house.fill")
             case .devices: return UIImage(systemName: "lightbulb.fill")
-            case .plugins: return UIImage(systemName: "puzzlepiece.extension.fill")
             case .mcpPost: return UIImage(systemName: "arrow.up.circle.fill")
             case .settings: return UIImage(systemName: "gearshape.fill")
             case .log: return UIImage(systemName: "doc.text.fill")
@@ -4477,8 +2370,6 @@ class MainSplitController: UISplitViewController {
             contentVC = StatusViewController()
         case .devices:
             contentVC = DevicesViewController()
-        case .plugins:
-            contentVC = PluginsViewController()
         case .mcpPost:
             contentVC = MCPPostViewController()
         case .settings:
@@ -4582,643 +2473,11 @@ extension SidebarCollectionViewController: UICollectionViewDelegate {
 // Legacy alias for compatibility
 typealias MainTabController = MainSplitController
 
-// MARK: - Plugins View Controller
-
-class PluginsViewController: UITableViewController {
-    private var plugins: [any DevicePlugin] = []
-
-    override func viewDidLoad() {
-        super.viewDidLoad()
-        title = "Plugins"
-        tableView.register(UITableViewCell.self, forCellReuseIdentifier: "PluginCell")
-    }
-
-    override func viewWillAppear(_ animated: Bool) {
-        super.viewWillAppear(animated)
-        loadPlugins()
-    }
-
-    private func loadPlugins() {
-        plugins = PluginManager.shared.allPlugins()
-        tableView.reloadData()
-    }
-
-    override func numberOfSections(in tableView: UITableView) -> Int { 1 }
-
-    override func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int {
-        plugins.count
-    }
-
-    override func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
-        let cell = tableView.dequeueReusableCell(withIdentifier: "PluginCell", for: indexPath)
-        let plugin = plugins[indexPath.row]
-
-        var config = cell.defaultContentConfiguration()
-        config.text = plugin.displayName
-        if plugin.identifier == "homekit" {
-            config.secondaryText = "Built-in (Always enabled)"
-            config.secondaryTextProperties.color = .systemBlue
-        } else if plugin.isConfigured {
-            config.secondaryText = plugin.isEnabled ? "Enabled" : "Disabled"
-            config.secondaryTextProperties.color = plugin.isEnabled ? .systemGreen : .secondaryLabel
-        } else {
-            config.secondaryText = "Not configured"
-            config.secondaryTextProperties.color = .systemOrange
-        }
-        cell.contentConfiguration = config
-
-        // Add toggle switch for non-HomeKit plugins
-        if plugin.identifier != "homekit" {
-            let toggle = UISwitch()
-            toggle.isOn = plugin.isEnabled
-            toggle.tag = indexPath.row
-            toggle.addTarget(self, action: #selector(togglePlugin(_:)), for: .valueChanged)
-            toggle.isEnabled = plugin.isConfigured
-            cell.accessoryView = toggle
-        } else {
-            cell.accessoryView = nil
-            cell.accessoryType = .none
-        }
-
-        return cell
-    }
-
-    override func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) {
-        tableView.deselectRow(at: indexPath, animated: true)
-        let plugin = plugins[indexPath.row]
-
-        guard !plugin.configurationFields.isEmpty else {
-            // Show info for HomeKit
-            if plugin.identifier == "homekit" {
-                let alert = UIAlertController(
-                    title: "Apple HomeKit",
-                    message: "HomeKit is configured through the Apple Home app. Make sure your devices are set up in Home before using HomeMCPBridge.",
-                    preferredStyle: .alert
-                )
-                alert.addAction(UIAlertAction(title: "OK", style: .default))
-                present(alert, animated: true)
-            }
-            return
-        }
-
-        // Use specialized config for Scrypted (includes MQTT settings)
-        if plugin.identifier == "scrypted" {
-            let configVC = ScryptedConfigViewController()
-            navigationController?.pushViewController(configVC, animated: true)
-        } else {
-            let configVC = PluginConfigViewController(plugin: plugin)
-            navigationController?.pushViewController(configVC, animated: true)
-        }
-    }
-
-    @objc private func togglePlugin(_ sender: UISwitch) {
-        let plugin = plugins[sender.tag]
-        PluginManager.shared.setEnabled(sender.isOn, for: plugin.identifier)
-        tableView.reloadRows(at: [IndexPath(row: sender.tag, section: 0)], with: .automatic)
-    }
-}
-
-// MARK: - Plugin Config View Controller
-
-class PluginConfigViewController: UITableViewController {
-    private let plugin: any DevicePlugin
-    private var values: [String: String] = [:]
-    private var textFields: [String: UITextField] = [:]
-
-    init(plugin: any DevicePlugin) {
-        self.plugin = plugin
-        super.init(style: .insetGrouped)
-    }
-
-    required init?(coder: NSCoder) { fatalError("init(coder:) not implemented") }
-
-    override func viewDidLoad() {
-        super.viewDidLoad()
-        title = plugin.displayName
-
-        navigationItem.rightBarButtonItem = UIBarButtonItem(title: "Save", style: .done, target: self, action: #selector(save))
-
-        // Load existing values from Keychain
-        for field in plugin.configurationFields {
-            if let storedValue = CredentialManager.shared.retrieve(key: field.key, plugin: plugin.identifier) {
-                values[field.key] = storedValue
-            }
-        }
-    }
-
-    override func numberOfSections(in tableView: UITableView) -> Int { 2 }
-
-    override func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int {
-        section == 0 ? plugin.configurationFields.count : 1
-    }
-
-    override func tableView(_ tableView: UITableView, titleForHeaderInSection section: Int) -> String? {
-        section == 0 ? "Configuration" : "Actions"
-    }
-
-    override func tableView(_ tableView: UITableView, titleForFooterInSection section: Int) -> String? {
-        guard section == 0 else { return nil }
-        // Combine help texts
-        let helpTexts = plugin.configurationFields.compactMap { $0.helpText }.joined(separator: "\n")
-        return helpTexts.isEmpty ? nil : helpTexts
-    }
-
-    override func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
-        if indexPath.section == 0 {
-            let cell = UITableViewCell(style: .default, reuseIdentifier: nil)
-            let field = plugin.configurationFields[indexPath.row]
-
-            let label = UILabel()
-            label.text = field.label
-            label.font = .systemFont(ofSize: 14)
-            label.translatesAutoresizingMaskIntoConstraints = false
-            cell.contentView.addSubview(label)
-
-            let textField = UITextField()
-            textField.placeholder = field.placeholder
-            textField.text = values[field.key] ?? ""
-            textField.isSecureTextEntry = field.isSecure
-            textField.autocapitalizationType = .none
-            textField.autocorrectionType = .no
-            textField.textAlignment = .right
-            textField.font = .systemFont(ofSize: 14)
-            textField.translatesAutoresizingMaskIntoConstraints = false
-            textFields[field.key] = textField
-            cell.contentView.addSubview(textField)
-
-            NSLayoutConstraint.activate([
-                label.leadingAnchor.constraint(equalTo: cell.contentView.leadingAnchor, constant: 16),
-                label.centerYAnchor.constraint(equalTo: cell.contentView.centerYAnchor),
-                label.widthAnchor.constraint(equalToConstant: 100),
-
-                textField.leadingAnchor.constraint(equalTo: label.trailingAnchor, constant: 8),
-                textField.trailingAnchor.constraint(equalTo: cell.contentView.trailingAnchor, constant: -16),
-                textField.centerYAnchor.constraint(equalTo: cell.contentView.centerYAnchor),
-                textField.heightAnchor.constraint(equalToConstant: 44)
-            ])
-
-            cell.selectionStyle = .none
-            return cell
-        } else {
-            let cell = UITableViewCell(style: .default, reuseIdentifier: nil)
-            var config = cell.defaultContentConfiguration()
-            config.text = "Clear Credentials"
-            config.textProperties.color = .systemRed
-            config.textProperties.alignment = .center
-            cell.contentConfiguration = config
-            return cell
-        }
-    }
-
-    override func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) {
-        tableView.deselectRow(at: indexPath, animated: true)
-        if indexPath.section == 1 {
-            let alert = UIAlertController(
-                title: "Clear Credentials?",
-                message: "This will remove all stored credentials for \(plugin.displayName).",
-                preferredStyle: .alert
-            )
-            alert.addAction(UIAlertAction(title: "Cancel", style: .cancel))
-            alert.addAction(UIAlertAction(title: "Clear", style: .destructive) { [weak self] _ in
-                self?.clearCredentials()
-            })
-            present(alert, animated: true)
-        }
-    }
-
-    private func clearCredentials() {
-        plugin.clearCredentials()
-        values = [:]
-        textFields.values.forEach { $0.text = "" }
-        tableView.reloadData()
-        log("Cleared credentials for \(plugin.displayName)")
-
-        let alert = UIAlertController(title: "Cleared", message: "Credentials have been removed.", preferredStyle: .alert)
-        alert.addAction(UIAlertAction(title: "OK", style: .default))
-        present(alert, animated: true)
-    }
-
-    @objc private func save() {
-        // Collect values from text fields
-        for (key, textField) in textFields {
-            values[key] = textField.text ?? ""
-        }
-
-        // Show loading indicator
-        let loadingAlert = UIAlertController(title: nil, message: "Configuring...", preferredStyle: .alert)
-        let indicator = UIActivityIndicatorView(style: .medium)
-        indicator.translatesAutoresizingMaskIntoConstraints = false
-        indicator.startAnimating()
-        loadingAlert.view.addSubview(indicator)
-        NSLayoutConstraint.activate([
-            indicator.centerXAnchor.constraint(equalTo: loadingAlert.view.centerXAnchor),
-            indicator.bottomAnchor.constraint(equalTo: loadingAlert.view.bottomAnchor, constant: -20)
-        ])
-        present(loadingAlert, animated: true)
-
-        Task {
-            do {
-                try await plugin.configure(with: values)
-                await MainActor.run {
-                    loadingAlert.dismiss(animated: true) {
-                        log("Configured \(self.plugin.displayName)")
-                        self.navigationController?.popViewController(animated: true)
-                    }
-                }
-            } catch {
-                await MainActor.run {
-                    loadingAlert.dismiss(animated: true) {
-                        let errorAlert = UIAlertController(
-                            title: "Configuration Error",
-                            message: error.localizedDescription,
-                            preferredStyle: .alert
-                        )
-                        errorAlert.addAction(UIAlertAction(title: "OK", style: .default))
-                        self.present(errorAlert, animated: true)
-                    }
-                }
-            }
-        }
-    }
-}
-
-// MARK: - Scrypted Config View Controller (with MQTT)
-
-/// Specialized configuration view for Scrypted with MQTT integration
-/// Provides a simple, user-friendly setup experience
-class ScryptedConfigViewController: UITableViewController {
-    private enum Section: Int, CaseIterable {
-        case mqttConnection = 0
-        case mqttStatus
-        case actions
-    }
-
-    private var mqttHostField: UITextField!
-    private var mqttPortField: UITextField!
-    private var mqttUsernameField: UITextField!
-    private var mqttPasswordField: UITextField!
-    private var mqttEnabledSwitch: UISwitch!
-
-    override init(style: UITableView.Style = .insetGrouped) {
-        super.init(style: style)
-    }
-
-    required init?(coder: NSCoder) { fatalError("init(coder:) not implemented") }
-
-    override func viewDidLoad() {
-        super.viewDidLoad()
-        title = "Scrypted NVR"
-
-        navigationItem.rightBarButtonItem = UIBarButtonItem(title: "Save", style: .done, target: self, action: #selector(save))
-    }
-
-    override func numberOfSections(in tableView: UITableView) -> Int {
-        Section.allCases.count
-    }
-
-    override func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int {
-        switch Section(rawValue: section)! {
-        case .mqttConnection: return 5  // Enable, Host, Port, Username, Password
-        case .mqttStatus: return 1
-        case .actions: return 2  // Test Connection, Clear Settings
-        }
-    }
-
-    override func tableView(_ tableView: UITableView, titleForHeaderInSection section: Int) -> String? {
-        switch Section(rawValue: section)! {
-        case .mqttConnection: return "MQTT Connection (Recommended)"
-        case .mqttStatus: return "Status"
-        case .actions: return "Actions"
-        }
-    }
-
-    override func tableView(_ tableView: UITableView, titleForFooterInSection section: Int) -> String? {
-        switch Section(rawValue: section)! {
-        case .mqttConnection:
-            return "MQTT provides real-time events from all Scrypted cameras and sensors automatically. Install the MQTT plugin in Scrypted, then enter your MQTT broker details here."
-        case .mqttStatus:
-            return nil
-        case .actions:
-            return nil
-        }
-    }
-
-    override func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
-        switch Section(rawValue: indexPath.section)! {
-        case .mqttConnection:
-            return createConnectionCell(for: indexPath.row)
-        case .mqttStatus:
-            return createStatusCell()
-        case .actions:
-            return createActionCell(for: indexPath.row)
-        }
-    }
-
-    private func createConnectionCell(for row: Int) -> UITableViewCell {
-        let cell = UITableViewCell(style: .default, reuseIdentifier: nil)
-        cell.selectionStyle = .none
-
-        switch row {
-        case 0: // Enable MQTT
-            var config = cell.defaultContentConfiguration()
-            config.text = "Enable MQTT"
-            cell.contentConfiguration = config
-
-            mqttEnabledSwitch = UISwitch()
-            mqttEnabledSwitch.isOn = ScryptedMQTTManager.shared.isEnabled
-            mqttEnabledSwitch.addTarget(self, action: #selector(mqttToggled), for: .valueChanged)
-            cell.accessoryView = mqttEnabledSwitch
-
-        case 1: // Host
-            let (label, textField) = createLabeledTextField(
-                label: "MQTT Host",
-                placeholder: "192.168.1.100",
-                text: ScryptedMQTTManager.shared.host ?? ""
-            )
-            mqttHostField = textField
-            cell.contentView.addSubview(label)
-            cell.contentView.addSubview(textField)
-            setupLabeledTextFieldConstraints(label: label, textField: textField, in: cell)
-
-        case 2: // Port
-            let (label, textField) = createLabeledTextField(
-                label: "Port",
-                placeholder: "1883",
-                text: String(ScryptedMQTTManager.shared.port)
-            )
-            textField.keyboardType = .numberPad
-            mqttPortField = textField
-            cell.contentView.addSubview(label)
-            cell.contentView.addSubview(textField)
-            setupLabeledTextFieldConstraints(label: label, textField: textField, in: cell)
-
-        case 3: // Username
-            let (label, textField) = createLabeledTextField(
-                label: "Username",
-                placeholder: "Optional",
-                text: ScryptedMQTTManager.shared.username ?? ""
-            )
-            mqttUsernameField = textField
-            cell.contentView.addSubview(label)
-            cell.contentView.addSubview(textField)
-            setupLabeledTextFieldConstraints(label: label, textField: textField, in: cell)
-
-        case 4: // Password
-            let (label, textField) = createLabeledTextField(
-                label: "Password",
-                placeholder: "Optional",
-                text: ScryptedMQTTManager.shared.password ?? "",
-                isSecure: true
-            )
-            mqttPasswordField = textField
-            cell.contentView.addSubview(label)
-            cell.contentView.addSubview(textField)
-            setupLabeledTextFieldConstraints(label: label, textField: textField, in: cell)
-
-        default:
-            break
-        }
-
-        return cell
-    }
-
-    private func createStatusCell() -> UITableViewCell {
-        let cell = UITableViewCell(style: .subtitle, reuseIdentifier: nil)
-        cell.selectionStyle = .none
-
-        var config = cell.defaultContentConfiguration()
-
-        if ScryptedMQTTManager.shared.isConnected {
-            config.text = "Connected"
-            config.textProperties.color = .systemGreen
-            config.image = UIImage(systemName: "checkmark.circle.fill")
-            config.imageProperties.tintColor = .systemGreen
-
-            let cameras = ScryptedMQTTManager.shared.getDiscoveredCameras()
-            let sensors = ScryptedMQTTManager.shared.getDiscoveredSensors()
-            config.secondaryText = "\(cameras.count) cameras, \(sensors.count) sensors discovered"
-        } else if ScryptedMQTTManager.shared.isEnabled && ScryptedMQTTManager.shared.isConfigured {
-            config.text = "Disconnected"
-            config.textProperties.color = .systemOrange
-            config.image = UIImage(systemName: "exclamationmark.circle.fill")
-            config.imageProperties.tintColor = .systemOrange
-            config.secondaryText = "Tap 'Test Connection' to connect"
-        } else if !ScryptedMQTTManager.shared.isConfigured {
-            config.text = "Not Configured"
-            config.textProperties.color = .secondaryLabel
-            config.image = UIImage(systemName: "circle")
-            config.imageProperties.tintColor = .secondaryLabel
-            config.secondaryText = "Enter MQTT host to get started"
-        } else {
-            config.text = "Disabled"
-            config.textProperties.color = .secondaryLabel
-            config.image = UIImage(systemName: "circle")
-            config.imageProperties.tintColor = .secondaryLabel
-            config.secondaryText = "Enable MQTT to receive events"
-        }
-
-        cell.contentConfiguration = config
-        return cell
-    }
-
-    private func createActionCell(for row: Int) -> UITableViewCell {
-        let cell = UITableViewCell(style: .default, reuseIdentifier: nil)
-        var config = cell.defaultContentConfiguration()
-        config.textProperties.alignment = .center
-
-        if row == 0 {
-            config.text = "Test Connection"
-            config.textProperties.color = .systemBlue
-        } else {
-            config.text = "Clear Settings"
-            config.textProperties.color = .systemRed
-        }
-
-        cell.contentConfiguration = config
-        return cell
-    }
-
-    private func createLabeledTextField(label: String, placeholder: String, text: String, isSecure: Bool = false) -> (UILabel, UITextField) {
-        let labelView = UILabel()
-        labelView.text = label
-        labelView.font = .systemFont(ofSize: 15)
-        labelView.translatesAutoresizingMaskIntoConstraints = false
-
-        let textField = UITextField()
-        textField.placeholder = placeholder
-        textField.text = text
-        textField.isSecureTextEntry = isSecure
-        textField.autocapitalizationType = .none
-        textField.autocorrectionType = .no
-        textField.textAlignment = .right
-        textField.font = .systemFont(ofSize: 15)
-        textField.translatesAutoresizingMaskIntoConstraints = false
-
-        return (labelView, textField)
-    }
-
-    private func setupLabeledTextFieldConstraints(label: UILabel, textField: UITextField, in cell: UITableViewCell) {
-        NSLayoutConstraint.activate([
-            label.leadingAnchor.constraint(equalTo: cell.contentView.leadingAnchor, constant: 16),
-            label.centerYAnchor.constraint(equalTo: cell.contentView.centerYAnchor),
-            label.widthAnchor.constraint(equalToConstant: 100),
-
-            textField.leadingAnchor.constraint(equalTo: label.trailingAnchor, constant: 8),
-            textField.trailingAnchor.constraint(equalTo: cell.contentView.trailingAnchor, constant: -16),
-            textField.centerYAnchor.constraint(equalTo: cell.contentView.centerYAnchor),
-            textField.heightAnchor.constraint(equalToConstant: 44)
-        ])
-    }
-
-    override func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) {
-        tableView.deselectRow(at: indexPath, animated: true)
-
-        guard indexPath.section == Section.actions.rawValue else { return }
-
-        if indexPath.row == 0 {
-            testConnection()
-        } else {
-            clearSettings()
-        }
-    }
-
-    @objc private func mqttToggled(_ sender: UISwitch) {
-        ScryptedMQTTManager.shared.isEnabled = sender.isOn
-        if sender.isOn && ScryptedMQTTManager.shared.isConfigured {
-            ScryptedMQTTManager.shared.connect()
-        } else if !sender.isOn {
-            ScryptedMQTTManager.shared.disconnect()
-        }
-        tableView.reloadSections(IndexSet(integer: Section.mqttStatus.rawValue), with: .automatic)
-    }
-
-    @objc private func save() {
-        // Save MQTT settings
-        let host = mqttHostField?.text?.trimmingCharacters(in: .whitespaces) ?? ""
-        let portText = mqttPortField?.text ?? "1883"
-        let port = Int(portText) ?? 1883
-        let username = mqttUsernameField?.text?.trimmingCharacters(in: .whitespaces)
-        let password = mqttPasswordField?.text
-
-        ScryptedMQTTManager.shared.host = host.isEmpty ? nil : host
-        ScryptedMQTTManager.shared.port = port
-        ScryptedMQTTManager.shared.username = (username?.isEmpty ?? true) ? nil : username
-        ScryptedMQTTManager.shared.password = (password?.isEmpty ?? true) ? nil : password
-
-        log("Scrypted MQTT settings saved")
-
-        // If enabled and configured, connect
-        if ScryptedMQTTManager.shared.isEnabled && ScryptedMQTTManager.shared.isConfigured {
-            ScryptedMQTTManager.shared.disconnect()
-            ScryptedMQTTManager.shared.connect()
-        }
-
-        navigationController?.popViewController(animated: true)
-    }
-
-    private func testConnection() {
-        // Save current values first
-        let host = mqttHostField?.text?.trimmingCharacters(in: .whitespaces) ?? ""
-        let portText = mqttPortField?.text ?? "1883"
-        let port = Int(portText) ?? 1883
-        let username = mqttUsernameField?.text?.trimmingCharacters(in: .whitespaces)
-        let password = mqttPasswordField?.text
-
-        guard !host.isEmpty else {
-            showAlert(title: "Missing Host", message: "Please enter an MQTT host address.")
-            return
-        }
-
-        ScryptedMQTTManager.shared.host = host
-        ScryptedMQTTManager.shared.port = port
-        ScryptedMQTTManager.shared.username = (username?.isEmpty ?? true) ? nil : username
-        ScryptedMQTTManager.shared.password = (password?.isEmpty ?? true) ? nil : password
-        ScryptedMQTTManager.shared.isEnabled = true
-        mqttEnabledSwitch?.isOn = true
-
-        // Show loading
-        let loadingAlert = UIAlertController(title: nil, message: "Connecting...", preferredStyle: .alert)
-        let indicator = UIActivityIndicatorView(style: .medium)
-        indicator.translatesAutoresizingMaskIntoConstraints = false
-        indicator.startAnimating()
-        loadingAlert.view.addSubview(indicator)
-        NSLayoutConstraint.activate([
-            indicator.centerXAnchor.constraint(equalTo: loadingAlert.view.centerXAnchor),
-            indicator.bottomAnchor.constraint(equalTo: loadingAlert.view.bottomAnchor, constant: -20)
-        ])
-        present(loadingAlert, animated: true)
-
-        // Disconnect first if connected
-        ScryptedMQTTManager.shared.disconnect()
-
-        // Try to connect
-        ScryptedMQTTManager.shared.connect()
-
-        // Check result after 5 seconds
-        DispatchQueue.main.asyncAfter(deadline: .now() + 5) { [weak self] in
-            loadingAlert.dismiss(animated: true) {
-                if ScryptedMQTTManager.shared.isConnected {
-                    self?.showAlert(title: "Success", message: "Connected to MQTT broker!")
-                } else {
-                    self?.showAlert(title: "Connection Failed", message: "Could not connect to \(host):\(port). Check the host and port are correct.")
-                }
-                self?.tableView.reloadData()
-            }
-        }
-    }
-
-    private func clearSettings() {
-        let alert = UIAlertController(
-            title: "Clear Settings?",
-            message: "This will remove all Scrypted MQTT settings.",
-            preferredStyle: .alert
-        )
-        alert.addAction(UIAlertAction(title: "Cancel", style: .cancel))
-        alert.addAction(UIAlertAction(title: "Clear", style: .destructive) { [weak self] _ in
-            ScryptedMQTTManager.shared.disconnect()
-            ScryptedMQTTManager.shared.host = nil
-            ScryptedMQTTManager.shared.port = 1883
-            ScryptedMQTTManager.shared.username = nil
-            ScryptedMQTTManager.shared.password = nil
-            ScryptedMQTTManager.shared.isEnabled = false
-
-            self?.mqttHostField?.text = ""
-            self?.mqttPortField?.text = "1883"
-            self?.mqttUsernameField?.text = ""
-            self?.mqttPasswordField?.text = ""
-            self?.mqttEnabledSwitch?.isOn = false
-
-            self?.tableView.reloadData()
-            log("Scrypted MQTT settings cleared")
-        })
-        present(alert, animated: true)
-    }
-
-    private func showAlert(title: String, message: String) {
-        let alert = UIAlertController(title: title, message: message, preferredStyle: .alert)
-        alert.addAction(UIAlertAction(title: "OK", style: .default))
-        present(alert, animated: true)
-    }
-}
-
 // MARK: - Devices View Controller
 
 class DevicesViewController: UITableViewController {
-    private var allDevices: [UnifiedDevice] = []
-    private var devicesByRoom: [String: [UnifiedDevice]] = [:]
+    private var devicesByRoom: [String: [DeviceSummary]] = [:]
     private var rooms: [String] = []
-
-    // Color scheme for each source
-    private func colorForSource(_ source: DeviceSource) -> UIColor {
-        switch source {
-        case .homeKit:
-            return .systemBlue
-        case .govee:
-            return .systemGreen
-        case .scrypted:
-            return .systemPurple
-        }
-    }
 
     override func viewDidLoad() {
         super.viewDidLoad()
@@ -5232,15 +2491,6 @@ class DevicesViewController: UITableViewController {
         )
 
         tableView.register(UITableViewCell.self, forCellReuseIdentifier: "DeviceCell")
-
-        // Add legend in footer
-        let footerLabel = UILabel()
-        footerLabel.text = "🔵 HomeKit  🟢 Govee  🟣 Scrypted"
-        footerLabel.textAlignment = .center
-        footerLabel.textColor = .secondaryLabel
-        footerLabel.font = .systemFont(ofSize: 12)
-        footerLabel.frame = CGRect(x: 0, y: 0, width: tableView.bounds.width, height: 40)
-        tableView.tableFooterView = footerLabel
     }
 
     override func viewWillAppear(_ animated: Bool) {
@@ -5253,59 +2503,38 @@ class DevicesViewController: UITableViewController {
     }
 
     private func loadDevices() {
-        Task {
-            let devices = await PluginManager.shared.listAllDevices()
-            allDevices = devices
+        let devices = HomeKitManager.shared.deviceSummaries()
 
-            // Filter linked devices to avoid duplicates
-            let filteredDevices = DeviceLinkManager.shared.filterLinkedDevices(devices)
+        // Normalize room names for grouping (case-insensitive, trimmed)
+        devicesByRoom = [:]
+        var roomNameMapping: [String: String] = [:] // lowercased -> original
 
-            // Normalize room names for grouping (case-insensitive, trimmed)
-            // This groups "Living Room" from HomeKit with "Living Room" from Govee
-            devicesByRoom = [:]
-            var roomNameMapping: [String: String] = [:] // lowercased -> original
+        for device in devices {
+            let roomName = device.room ?? "Unknown Room"
+            let normalizedRoom = roomName.trimmingCharacters(in: .whitespaces).lowercased()
 
-            for device in filteredDevices {
-                let roomName = device.room ?? "Unknown Room"
-                let normalizedRoom = roomName.trimmingCharacters(in: .whitespaces).lowercased()
-
-                // Use the first encountered room name casing
-                if roomNameMapping[normalizedRoom] == nil {
-                    roomNameMapping[normalizedRoom] = roomName
-                }
-
-                let displayRoom = roomNameMapping[normalizedRoom]!
-                if devicesByRoom[displayRoom] == nil {
-                    devicesByRoom[displayRoom] = []
-                }
-                devicesByRoom[displayRoom]!.append(device)
+            // Use the first encountered room name casing
+            if roomNameMapping[normalizedRoom] == nil {
+                roomNameMapping[normalizedRoom] = roomName
             }
 
-            // Sort devices within each room by source then name
-            for room in devicesByRoom.keys {
-                devicesByRoom[room]?.sort { d1, d2 in
-                    if d1.source != d2.source {
-                        // Order: HomeKit, Govee, Scrypted
-                        let order: [DeviceSource] = [.homeKit, .govee, .scrypted]
-                        let i1 = order.firstIndex(of: d1.source) ?? 0
-                        let i2 = order.firstIndex(of: d2.source) ?? 0
-                        return i1 < i2
-                    }
-                    return d1.name < d2.name
-                }
-            }
-
-            // Sort rooms alphabetically, but put "Unknown Room" at the end
-            rooms = devicesByRoom.keys.sorted { r1, r2 in
-                if r1 == "Unknown Room" { return false }
-                if r2 == "Unknown Room" { return true }
-                return r1.lowercased() < r2.lowercased()
-            }
-
-            await MainActor.run {
-                tableView.reloadData()
-            }
+            let displayRoom = roomNameMapping[normalizedRoom]!
+            devicesByRoom[displayRoom, default: []].append(device)
         }
+
+        // Sort devices within each room by name
+        for room in devicesByRoom.keys {
+            devicesByRoom[room]?.sort { $0.name < $1.name }
+        }
+
+        // Sort rooms alphabetically, but put "Unknown Room" at the end
+        rooms = devicesByRoom.keys.sorted { r1, r2 in
+            if r1 == "Unknown Room" { return false }
+            if r2 == "Unknown Room" { return true }
+            return r1.lowercased() < r2.lowercased()
+        }
+
+        tableView.reloadData()
     }
 
     override func numberOfSections(in tableView: UITableView) -> Int {
@@ -5314,21 +2543,7 @@ class DevicesViewController: UITableViewController {
 
     override func tableView(_ tableView: UITableView, titleForHeaderInSection section: Int) -> String? {
         let room = rooms[section]
-        let devices = devicesByRoom[room] ?? []
-
-        // Count devices by source for the header
-        var sourceCounts: [DeviceSource: Int] = [:]
-        for device in devices {
-            sourceCounts[device.source, default: 0] += 1
-        }
-
-        // Build source summary
-        var parts: [String] = []
-        if let hk = sourceCounts[.homeKit], hk > 0 { parts.append("🔵\(hk)") }
-        if let gov = sourceCounts[.govee], gov > 0 { parts.append("🟢\(gov)") }
-        if let scr = sourceCounts[.scrypted], scr > 0 { parts.append("🟣\(scr)") }
-
-        return "\(room) (\(devices.count)) \(parts.joined(separator: " "))"
+        return "\(room) (\(devicesByRoom[room]?.count ?? 0))"
     }
 
     override func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int {
@@ -5342,103 +2557,20 @@ class DevicesViewController: UITableViewController {
 
         var config = cell.defaultContentConfiguration()
         config.text = device.name
-
-        // Show source and type, plus linked indicator if linked
-        var secondaryParts = [device.source.rawValue, device.type]
-        if DeviceLinkManager.shared.isLinked(deviceId: device.id) {
-            secondaryParts.append("🔗 Linked")
-        }
-        config.secondaryText = secondaryParts.joined(separator: " · ")
+        config.secondaryText = device.type
         config.textProperties.color = device.isReachable ? .label : .tertiaryLabel
         config.secondaryTextProperties.color = device.isReachable ? .secondaryLabel : .tertiaryLabel
 
-        // Icon with color based on source
-        let icon = deviceIcon(for: device.type)
-        config.image = UIImage(systemName: icon)
-
-        // Color code by source - dim if not reachable
-        let sourceColor = colorForSource(device.source)
-        config.imageProperties.tintColor = device.isReachable ? sourceColor : sourceColor.withAlphaComponent(0.3)
+        // Dim the icon if not reachable
+        config.image = UIImage(systemName: deviceIcon(for: device.type))
+        config.imageProperties.tintColor = device.isReachable ? .systemBlue : UIColor.systemBlue.withAlphaComponent(0.3)
 
         cell.contentConfiguration = config
-        cell.accessoryType = .detailButton
         return cell
     }
 
     override func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) {
         tableView.deselectRow(at: indexPath, animated: true)
-    }
-
-    override func tableView(_ tableView: UITableView, accessoryButtonTappedForRowWith indexPath: IndexPath) {
-        let room = rooms[indexPath.section]
-        let device = devicesByRoom[room]![indexPath.row]
-        showDeviceOptions(device: device)
-    }
-
-    private func showDeviceOptions(device: UnifiedDevice) {
-        let alert = UIAlertController(title: device.name, message: "\(device.source.rawValue) - \(device.type)", preferredStyle: .actionSheet)
-
-        if DeviceLinkManager.shared.isLinked(deviceId: device.id) {
-            alert.addAction(UIAlertAction(title: "Unlink Device", style: .destructive) { [weak self] _ in
-                DeviceLinkManager.shared.unlinkDevice(deviceId: device.id)
-                self?.loadDevices()
-            })
-        } else {
-            alert.addAction(UIAlertAction(title: "Link Device...", style: .default) { [weak self] _ in
-                self?.showLinkDeviceSheet(for: device)
-            })
-        }
-
-        alert.addAction(UIAlertAction(title: "Cancel", style: .cancel))
-
-        if let popover = alert.popoverPresentationController {
-            popover.sourceView = view
-            popover.sourceRect = CGRect(x: view.bounds.midX, y: view.bounds.midY, width: 0, height: 0)
-        }
-
-        present(alert, animated: true)
-    }
-
-    private func showLinkDeviceSheet(for device: UnifiedDevice) {
-        // Find devices from other sources that could be linked
-        let otherDevices = allDevices.filter { other in
-            other.source != device.source &&
-            !DeviceLinkManager.shared.isLinked(deviceId: other.id)
-        }.sorted { $0.name < $1.name }
-
-        if otherDevices.isEmpty {
-            let alert = UIAlertController(
-                title: "No Devices Available",
-                message: "There are no devices from other sources to link with.",
-                preferredStyle: .alert
-            )
-            alert.addAction(UIAlertAction(title: "OK", style: .default))
-            present(alert, animated: true)
-            return
-        }
-
-        let alert = UIAlertController(
-            title: "Link \(device.name)",
-            message: "Select a device to link with. Linked devices are treated as one, using the most capable source.",
-            preferredStyle: .actionSheet
-        )
-
-        for other in otherDevices {
-            let title = "\(other.name) (\(other.source.rawValue))"
-            alert.addAction(UIAlertAction(title: title, style: .default) { [weak self] _ in
-                DeviceLinkManager.shared.linkDevices(primary: device, linked: other)
-                self?.loadDevices()
-            })
-        }
-
-        alert.addAction(UIAlertAction(title: "Cancel", style: .cancel))
-
-        if let popover = alert.popoverPresentationController {
-            popover.sourceView = view
-            popover.sourceRect = CGRect(x: view.bounds.midX, y: view.bounds.midY, width: 0, height: 0)
-        }
-
-        present(alert, animated: true)
     }
 
     private func deviceIcon(for type: String) -> String {
@@ -6529,38 +3661,16 @@ class AppDelegate: UIResponder, UIApplicationDelegate {
         makeRegularApp()
         #endif
 
-        // Register plugins
-        log("Registering plugins...")
-        let pluginManager = PluginManager.shared
-        pluginManager.register(HomeKitPlugin())
-        pluginManager.register(GoveePlugin())
-        pluginManager.register(ScryptedPlugin())
-
-        // Initialize all enabled and configured plugins
-        Task {
-            for plugin in pluginManager.allPlugins() {
-                if plugin.isEnabled && plugin.isConfigured {
-                    do {
-                        try await plugin.initialize()
-                    } catch {
-                        log("Failed to initialize \(plugin.displayName): \(error)")
-                    }
-                }
-            }
+        // Start serving once HomeKit has delivered its homes
+        homeKit.waitUntilReady {
+            log("HomeKit initialized with \(self.homeKit.deviceCount) devices")
 
             // Subscribe to motion and contact events after HomeKit is ready
-            self.homeKit.waitUntilReady {
-                MotionSensorManager.shared.subscribeToEvents()
-                ContactSensorManager.shared.subscribeToEvents()
-                log("Motion and contact event subscriptions initialized")
+            MotionSensorManager.shared.subscribeToEvents()
+            ContactSensorManager.shared.subscribeToEvents()
+            log("Motion and contact event subscriptions initialized")
 
-                // Auto-connect to Scrypted MQTT if configured
-                if ScryptedMQTTManager.shared.isEnabled && ScryptedMQTTManager.shared.isConfigured {
-                    ScryptedMQTTManager.shared.connect()
-                }
-            }
-
-            // Start MCP server on background thread after plugins are initialized
+            // Start MCP server on background thread
             DispatchQueue.global(qos: .userInitiated).async {
                 self.server.run()
             }
