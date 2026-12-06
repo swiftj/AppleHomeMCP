@@ -8,7 +8,7 @@ This is a fork of [coalsi/HomeMCPBridge](https://github.com/coalsi/HomeMCPBridge
 
 ## Status
 
-Working today: device listing, state and control for every common HomeKit device type (lights, switches, outlets, locks, garage doors, doors, windows and blinds, fans, security systems, valves, speakers, sensors, battery), generic characteristic access (`get_accessory`, `read_characteristic`, `write_characteristic`), scenes (list, inspect, run, create, edit, delete), televisions, climate, batch control and batch state, cameras, an event history of every change in the home (recorded while the app runs), and a change log. Automations and housekeeping are planned. Packaging as a Claude Desktop extension is not done yet.
+Working today: device listing, state and control for every common HomeKit device type (lights, switches, outlets, locks, garage doors, doors, windows and blinds, fans, security systems, valves, speakers, sensors, battery), generic characteristic access (`get_accessory`, `read_characteristic`, `write_characteristic`), scenes (list, inspect, run, create, edit, delete), automations (list, inspect, enable and disable, create, delete), televisions, climate, batch control and batch state, cameras, an event history of every change in the home (recorded while the app runs), and a change log. Housekeeping (renaming, rooms, zones, groups) is planned. Packaging as a Claude Desktop extension is not done yet.
 
 ## Requirements
 
@@ -71,6 +71,11 @@ This table is generated from the app's tool registry by `scripts/update-tool-doc
 | `create_scene` | Configure | Create a scene from a list of device, characteristic and value entries. Values are validated like write_characteristic before anything is created. With dry_run, returns what would be created. |
 | `update_scene` | Configure | Change a scene: rename it, add or retarget actions ('set'), or remove actions ('remove', by actionId from get_scene or by device and characteristic). Actions not mentioned are left alone. With dry_run, returns what would change. |
 | `delete_scene` | Configure | Delete a user scene. Built-in scenes cannot be deleted. |
+| `list_automations` | Read | Every automation in each home: id, name, enabled, a one-line description of what starts it, the scenes it runs and when it last fired. |
+| `get_automation` | Read | One automation in full: its trigger events (device values, times, sunrise or sunset, people arriving or leaving), end events, conditions, days, and each scene it runs with that scene's actions. Automations converted to shortcuts in the Home app show no actions. |
+| `set_automation_enabled` | Configure | Enable or disable an automation, and report its state before and after. |
+| `create_automation` | Configure | Create an automation that runs one or more existing scenes at a time of day, at sunrise or sunset (with an offset), or when a device value changes to a given value. Everything is validated before anything is created. With dry_run, returns what would be created. Automations triggered by people arriving or leaving cannot be created here. |
+| `delete_automation` | Configure | Delete an automation. The scenes it ran are kept, except one the automation owned itself. |
 | `list_tvs` | Read | Every television in each home: id, name, room, whether it is reachable, power and current input, from the values HomeKit has cached. |
 | `get_tv_state` | Read | One television's state, read fresh from the device: power, current input, the inputs it offers, the remote keys it accepts, and what its speaker can do (step, absolute volume, mute). |
 | `set_tv_power` | Control | Turn a television on or off, and read the result back. |

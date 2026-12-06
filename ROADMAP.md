@@ -470,6 +470,15 @@ Recorded on 6 December 2026 while doing step 0. They correct or sharpen the sect
 - Not done: MCP resource subscriptions (push). Retention is fixed at 30 days and the throttle intervals at their defaults (60 seconds for temperature, humidity, light level, air quality and Eve energy readings); neither is configurable through a tool yet.
 - Events exist only while a client has the server running. With Claude Desktop that means while Claude Desktop is open; the gaps are reported.
 
+### Automations (item 3), 6 December 2026
+
+- `list_automations`, `get_automation`, `set_automation_enabled`, `create_automation` and `delete_automation` are built on `AutomationAccess` (`Core/Automations`) and `HomeKit/HomeKitAutomationAdapters.swift`. 39 tools in all.
+- Read against the real home: 13 automations listed, with enabled state, trigger text and scenes. Characteristic events decode by name and label ("When Front Door LockCurrentState becomes unsecured"); presence events read as text ("the last person leaves home"); a duration end event shows its seconds.
+- Gap, as the roadmap predicted: 8 of the 13 come back from HomeKit with no trigger events, and several with a trigger-owned scene of 0 actions. These are reported as "No trigger events reported by HomeKit" and, where there are no actions at all, with a note that the automation may be a shortcut. Not compared with the Home app's Automation tab yet.
+- `create_automation` makes an `HMEventTrigger` with one event (time of day, sunrise or sunset with an offset of up to 720 minutes, or a notifying characteristic reaching a value), optional weekdays, and one or more existing scenes. Everything is validated first; if a scene cannot be attached the new trigger is removed again; if it cannot be enabled (no home hub) the result says so. Dry runs of all three shapes were checked on the real home. Nothing was created, enabled, disabled or deleted there.
+- Not built: presence and location triggers, conditions (predicates), end events, automations with their own actions instead of scenes, and editing an existing automation (delete and create again).
+- The roadmap's "safety gate at creation time" is not built, by the no-restrictions decision. Changes are in the change log.
+
 ### Hand tests saved for the end
 
 Nothing below has been run against a real device; John asked to do them together once all code is written.
@@ -482,6 +491,7 @@ Nothing below has been run against a real device; John asked to do them together
 - `set_climate` on the thermostat: a setpoint change and a mode change, compared with the Home app.
 - `control_device` through the new path: a light on, off, toggle and brightness; a blind `position`, `open`, `close`; `lock` and `unlock`; an alarm `arm_night` and `disarm`; `control_devices` with `lock` on the lock filter.
 - Event history: toggle a light in the Home app and see it in `get_events` as `external`; the same through `control_device` as `self` and not duplicated; run a scene from the Home app and see `scene_run` within a minute; quit and reopen the client and see the gap reported.
+- Automations: compare `list_automations` with the Home app's Automation tab; disable and re-enable one with `set_automation_enabled`; create a time automation a few minutes ahead and see it fire and run its scene; create a characteristic one (a sensor or the lock) and trigger it; delete both with `delete_automation`.
 - No stray window in Mission Control or Cmd-Tab while a client has the server running; reads still work after sleep and screen lock.
 - First launch from Finder still shows the HomeKit permission prompt.
 

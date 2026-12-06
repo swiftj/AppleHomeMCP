@@ -20,6 +20,7 @@ class MCPServer {
             try registry.register(DeviceTools.all)
             try registry.register(CharacteristicTools.all)
             try registry.register(SceneTools.all)
+            try registry.register(AutomationTools.all)
             try registry.register(TVTools.all)
             try registry.register(BatchTools.all)
             try registry.register(ClimateTools.all)

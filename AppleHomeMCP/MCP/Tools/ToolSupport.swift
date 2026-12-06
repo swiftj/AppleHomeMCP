@@ -32,6 +32,7 @@ enum ToolSupport {
         case let error as TVError: return MCPToolError(error.message, extra: error.fields)
         case let error as BatchError: return MCPToolError(error.message, extra: error.fields)
         case let error as ClimateError: return MCPToolError(error.message, extra: error.fields)
+        case let error as AutomationError: return MCPToolError(error.message, extra: error.fields)
         default: return MCPToolError(error.localizedDescription)
         }
     }
@@ -88,7 +89,8 @@ enum ToolSupport {
             return result
         } catch {
             let translated = toolError(error)
-            let attempted = !(error is MCPToolError || error is AddressingError || error is CharacteristicError || error is SceneError)
+            let attempted = !(error is MCPToolError || error is AddressingError || error is CharacteristicError || error is SceneError
+                              || error is AutomationError)
             record(ChangeLogEntry(time: Date(), tool: tool, deviceName: subject, characteristic: detail,
                                   result: attempted ? .failed : .refused, error: translated.message))
             throw translated

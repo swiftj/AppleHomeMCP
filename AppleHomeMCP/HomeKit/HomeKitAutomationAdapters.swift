@@ -1,0 +1,172 @@
+import Foundation
+import HomeKit
+
+// HomeKit's automations (`HMTrigger`) presented through the protocols in
+// Core/Automations, in the same style as HomeKitSceneAdapters.swift.
+
+struct HKAutomation: AutomationModel {
+    let trigger: HMTrigger
+
+    var id: String { trigger.uniqueIdentifier.uuidString }
+    var name: String { trigger.name }
+    var isEnabled: Bool { trigger.isEnabled }
+    var lastFired: Date? { trigger.lastFireDate }
+    var scenes: [SceneModel] { trigger.actionSets.map(HKScene.init) }
+
+    var kind: AutomationKind {
+        if let timer = trigger as? HMTimerTrigger {
+            return .timer(fireDate: timer.fireDate, recurrence: timer.recurrence.flatMap(Self.recurrenceText))
+        }
+        if let event = trigger as? HMEventTrigger {
+            return .event(events: event.events.map(Self.event),
+                          endEvents: event.endEvents.map(Self.event),
+                          conditions: event.predicate?.predicateFormat,
+                          weekdays: (event.recurrences ?? []).compactMap(\.weekday).sorted(),
+                          once: event.executeOnce)
+        }
+        return .other(String(describing: type(of: trigger)))
+    }
+
+    /// "every 1 day", "every 2 hours": the one unit a timer trigger repeats on.
+    private static func recurrenceText(_ components: DateComponents) -> String? {
+        let units: [(Int?, String)] = [(components.month, "month"), (components.weekOfYear, "week"), (components.day, "day"),
+                                       (components.hour, "hour"), (components.minute, "minute")]
+        let parts = units.compactMap { count, unit -> String? in
+            guard let count, count > 0 else { return nil }
+            return "\(count) \(unit)\(count == 1 ? "" : "s")"
+        }
+        return parts.isEmpty ? nil : "every " + parts.joined(separator: " ")
+    }
+
+    private static func watched(_ characteristic: HMCharacteristic) -> AutomationCharacteristic {
+        let service = characteristic.service
+        return AutomationCharacteristic(characteristic: HKCharacteristic(characteristic: characteristic),
+                                        service: service.map(HKService.init),
+                                        accessory: service?.accessory.map(HKAccessory.init))
+    }
+
+    private static func minutes(_ offset: DateComponents?) -> Int {
+        guard let offset else { return 0 }
+        return (offset.hour ?? 0) * 60 + (offset.minute ?? 0)
+    }
+
+    private static func event(_ event: HMEvent) -> AutomationEvent {
+        switch event {
+        case let event as HMCharacteristicEvent<NSCopying>:
+            return .characteristic(watched(event.characteristic), value: event.triggerValue)
+        case let event as HMCharacteristicThresholdRangeEvent:
+            return .range(watched(event.characteristic), minimum: event.thresholdRange.minValue?.doubleValue,
+                          maximum: event.thresholdRange.maxValue?.doubleValue)
+        case let event as HMCalendarEvent:
+            return .time(hour: event.fireDateComponents.hour ?? 0, minute: event.fireDateComponents.minute ?? 0)
+        case let event as HMSignificantTimeEvent:
+            return .sun(event.significantEvent == .sunrise ? .sunrise : .sunset, offsetMinutes: minutes(event.offset))
+        case let event as HMPresenceEvent:
+            return .presence(presenceText(event))
+        case is HMLocationEvent:
+            return .location("someone arrives at or leaves a location")
+        case let event as HMDurationEvent:
+            return .duration(seconds: event.duration)
+        default:
+            return .other(String(describing: type(of: event)))
+        }
+    }
+
+    private static func presenceText(_ event: HMPresenceEvent) -> String {
+        let who: String
+        switch event.presenceUserType {
+        case .currentUser: who = "this user"
+        case .homeUsers: who = "anyone in the home"
+        case .customUsers: who = "one of the chosen people"
+        @unknown default: who = "someone"
+        }
+        switch event.presenceEventType {
+        case .everyEntry: return "\(who) arrives home"
+        case .everyExit: return "\(who) leaves home"
+        case .firstEntry: return "the first person arrives home (\(who))"
+        case .lastExit: return "the last person leaves home (\(who))"
+        @unknown default: return "presence changes (\(who))"
+        }
+    }
+}
+
+/// An automation that did not come from this home, or a trigger HomeKit cannot build.
+struct AutomationAdapterError: Error, LocalizedError {
+    let message: String
+    var errorDescription: String? { message }
+}
+
+extension HKHome: AutomationHomeModel {
+    var automations: [AutomationModel] { home.triggers.map(HKAutomation.init) }
+
+    private func hmTrigger(_ automation: AutomationModel) throws -> HMTrigger {
+        if let trigger = home.triggers.first(where: { $0.uniqueIdentifier.uuidString == automation.id }) { return trigger }
+        throw AutomationAdapterError(message: "Automation '\(automation.name)' is no longer in the home")
+    }
+
+    private func hmEvent(_ spec: AutomationTriggerSpec) throws -> HMEvent {
+        switch spec {
+        case .time(let hour, let minute):
+            return HMCalendarEvent(fire: DateComponents(hour: hour, minute: minute))
+        case .sun(let sun, let offsetMinutes):
+            // Truncating division and remainder keep the sign on both parts.
+            let offset = offsetMinutes == 0 ? nil : DateComponents(hour: offsetMinutes / 60, minute: offsetMinutes % 60)
+            return HMSignificantTimeEvent(significantEvent: sun == .sunrise ? .sunrise : .sunset, offset: offset)
+        case .characteristic(let characteristic, let value):
+            guard let hmCharacteristic = (characteristic as? HKCharacteristic)?.characteristic else {
+                throw AutomationAdapterError(message: "The characteristic is not one HomeKit handed out")
+            }
+            guard let copyable = value as AnyObject as? NSCopying else {
+                throw AutomationAdapterError(message: "The value \(value) cannot be used as a trigger value")
+            }
+            return HMCharacteristicEvent<NSCopying>(characteristic: hmCharacteristic, triggerValue: copyable)
+        }
+    }
+
+    @MainActor
+    func setEnabled(_ enabled: Bool, for automation: AutomationModel) async throws {
+        try await hmTrigger(automation).enable(enabled)
+    }
+
+    @MainActor
+    func createAutomation(_ spec: AutomationSpec) async throws -> AutomationModel {
+        let sets = try spec.scenes.map { scene -> HMActionSet in
+            guard let set = home.actionSets.first(where: { $0.uniqueIdentifier.uuidString == scene.id }) else {
+                throw AutomationAdapterError(message: "Scene '\(scene.name)' is no longer in the home")
+            }
+            return set
+        }
+        let recurrences = spec.weekdays.isEmpty ? nil : spec.weekdays.map { DateComponents(weekday: $0) }
+        let trigger = HMEventTrigger(name: spec.name, events: [try hmEvent(spec.trigger)], end: nil,
+                                     recurrences: recurrences, predicate: nil)
+        try await home.addTrigger(trigger)
+        do {
+            for set in sets { try await trigger.addActionSet(set) }
+        } catch {
+            // Do not leave a half-made automation behind.
+            try? await home.removeTrigger(trigger)
+            throw error
+        }
+        if spec.enabled {
+            do {
+                try await trigger.enable(true)
+            } catch {
+                // The automation exists; the caller sees enabled: false and says so.
+                log("  -> Could not enable automation '\(spec.name)': \(error.localizedDescription)")
+            }
+        }
+        return HKAutomation(trigger: trigger)
+    }
+
+    @MainActor
+    func deleteAutomation(_ automation: AutomationModel) async throws {
+        try await home.removeTrigger(try hmTrigger(automation))
+    }
+}
+
+extension HomeKitManager {
+    /// The homes with their automations, as they are right now.
+    func automationHomes() -> [AutomationHomeModel] {
+        homeManager.homes.map(HKHome.init)
+    }
+}

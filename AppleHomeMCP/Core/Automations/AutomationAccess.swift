@@ -1,0 +1,336 @@
+import Foundation
+
+/// Lists, explains, switches, creates and deletes automations through the model
+/// protocols. Everything the automation tools do that can be tested without HomeKit.
+@MainActor
+enum AutomationAccess {
+    private static let dayNames = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"]
+
+    private static func same(_ lhs: String, _ rhs: String) -> Bool {
+        lhs.trimmingCharacters(in: .whitespacesAndNewlines).caseInsensitiveCompare(rhs.trimmingCharacters(in: .whitespacesAndNewlines)) == .orderedSame
+    }
+
+    private static func timestamp(_ date: Date) -> String { RecorderDate.string(date) }
+
+    // MARK: - Describing triggers
+
+    private static func name(of watched: AutomationCharacteristic) -> (device: String, characteristic: String, entry: HAPCharacteristicEntry?) {
+        let entry = HAPCatalogue.characteristic(uuid: watched.characteristic.typeUUID)
+        return (watched.accessory?.name ?? "a device", HAPCatalogue.characteristicName(for: watched.characteristic.typeUUID), entry)
+    }
+
+    private static func show(_ value: Any?, entry: HAPCharacteristicEntry?) -> String {
+        if let label = SceneAccess.label(for: value, entry: entry) { return label }
+        if let number = value as? NSNumber { return MCPJSON.isBoolean(number) ? (number.boolValue ? "true" : "false") : number.stringValue }
+        return value.map { String(describing: $0) } ?? "any value"
+    }
+
+    /// One event as a sentence fragment and as JSON.
+    static func describe(_ event: AutomationEvent) -> (text: String, json: [String: Any]) {
+        func watchedJSON(_ watched: AutomationCharacteristic) -> [String: Any] {
+            ["device": watched.accessory?.name ?? NSNull(), "deviceId": watched.accessory?.id ?? NSNull(),
+             "room": watched.accessory?.room?.name ?? NSNull(), "service": watched.service?.name ?? NSNull(),
+             "characteristic": HAPCatalogue.characteristicName(for: watched.characteristic.typeUUID)]
+        }
+        switch event {
+        case .characteristic(let watched, let value):
+            let (device, characteristic, entry) = name(of: watched)
+            var json = watchedJSON(watched)
+            json["type"] = "characteristic"
+            json["value"] = value.map { CharacteristicValue.json($0, kind: CharacteristicValue.kind(metadataFormat: watched.characteristic.metadata?.format, catalogue: entry)) } ?? NSNull()
+            if let label = SceneAccess.label(for: value, entry: entry) { json["label"] = label }
+            let text = value == nil ? "\(device) \(characteristic) changes" : "\(device) \(characteristic) becomes \(show(value, entry: entry))"
+            return (text, json)
+        case .range(let watched, let minimum, let maximum):
+            let (device, characteristic, _) = name(of: watched)
+            var json = watchedJSON(watched)
+            json["type"] = "range"
+            json["minimum"] = minimum ?? NSNull()
+            json["maximum"] = maximum ?? NSNull()
+            let range: String
+            switch (minimum, maximum) {
+            case let (low?, high?): range = "is between \(low) and \(high)"
+            case let (low?, nil): range = "rises to \(low) or above"
+            case let (nil, high?): range = "falls to \(high) or below"
+            default: range = "changes"
+            }
+            return ("\(device) \(characteristic) \(range)", json)
+        case .time(let hour, let minute):
+            let time = String(format: "%02d:%02d", hour, minute)
+            return ("at \(time)", ["type": "time", "time": time])
+        case .sun(let sun, let offset):
+            let text = offset == 0 ? "at \(sun.rawValue)" : "\(abs(offset)) minutes \(offset < 0 ? "before" : "after") \(sun.rawValue)"
+            return (text, ["type": sun.rawValue, "offsetMinutes": offset])
+        case .presence(let text): return (text, ["type": "presence", "description": text])
+        case .location(let text): return (text, ["type": "location", "description": text])
+        case .duration(let seconds): return ("after \(Int(seconds)) seconds", ["type": "duration", "seconds": seconds])
+        case .other(let name): return (name, ["type": "other", "description": name])
+        }
+    }
+
+    private static func days(_ weekdays: [Int]) -> String? {
+        let valid = weekdays.filter { (1...7).contains($0) }.sorted()
+        guard !valid.isEmpty, valid.count < 7 else { return nil }
+        return valid.map { dayNames[$0 - 1].capitalized }.joined(separator: ", ")
+    }
+
+    /// The trigger in one line, such as "When Front Door LockCurrentState becomes unsecured, on Mon, Tue".
+    static func triggerSummary(_ kind: AutomationKind) -> String {
+        switch kind {
+        case .timer(let fireDate, let recurrence):
+            return "Timer: next at \(timestamp(fireDate))" + (recurrence.map { ", repeating \($0)" } ?? ", once")
+        case .event(let events, _, let conditions, let weekdays, let once):
+            var text = events.isEmpty ? "No trigger events reported by HomeKit" : "When " + events.map { describe($0).text }.joined(separator: ", or ")
+            if let days = days(weekdays) { text += ", on \(days)" }
+            if conditions != nil { text += ", with conditions" }
+            if once { text += ", once" }
+            return text
+        case .other(let name):
+            return name
+        }
+    }
+
+    // MARK: - Listing and finding
+
+    static func summary(_ automation: AutomationModel) -> [String: Any] {
+        [
+            "id": automation.id,
+            "name": automation.name,
+            "enabled": automation.isEnabled,
+            "trigger": triggerSummary(automation.kind),
+            "scenes": automation.scenes.map { $0.kind == .triggerOwned ? "(its own \($0.actions.count) action\($0.actions.count == 1 ? "" : "s"))" : $0.name },
+            "lastFired": automation.lastFired.map(timestamp) ?? NSNull()
+        ]
+    }
+
+    static func list(_ homes: [AutomationHomeModel]) -> [[String: Any]] {
+        homes.map { home in
+            ["home": home.name, "homeId": home.id,
+             "automations": home.automations
+                .sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }.map(summary)]
+        }
+    }
+
+    private static func string(_ key: String, in arguments: [String: Any]) throws -> String? {
+        guard let raw = arguments[key], !(raw is NSNull) else { return nil }
+        guard let text = raw as? String else { throw AutomationError.invalid(field: key, reason: "expected a string") }
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? nil : trimmed
+    }
+
+    static func home(_ query: String?, in homes: [AutomationHomeModel]) throws -> AutomationHomeModel {
+        if let query {
+            guard let home = homes.first(where: { same($0.name, query) || same($0.id, query) }) else {
+                throw AutomationError.homeNotFound(home: query, available: homes.map(\.name))
+            }
+            return home
+        }
+        if homes.count == 1 { return homes[0] }
+        guard let primary = homes.first(where: \.isPrimary) else { throw AutomationError.homeRequired(available: homes.map(\.name)) }
+        return primary
+    }
+
+    /// Finds an automation by `id` in any home, or by `name`, optionally within `home`.
+    static func find(_ arguments: [String: Any], in homes: [AutomationHomeModel]) throws -> ResolvedAutomation {
+        if let id = try string("id", in: arguments) {
+            for home in homes {
+                if let found = home.automations.first(where: { same($0.id, id) }) { return ResolvedAutomation(home: home, automation: found) }
+            }
+            throw AutomationError.notFound(query: id, available: homes.flatMap { $0.automations.map(\.name) })
+        }
+        guard let name = try string("name", in: arguments) else { throw AutomationError.missingAutomation }
+        var searched = homes
+        if let home = try string("home", in: arguments) { searched = [try self.home(home, in: homes)] }
+        let matches = searched.flatMap { home in
+            home.automations.filter { same($0.name, name) }.map { ResolvedAutomation(home: home, automation: $0) }
+        }
+        switch matches.count {
+        case 1: return matches[0]
+        case 0: throw AutomationError.notFound(query: name, available: searched.flatMap { $0.automations.map(\.name) })
+        default:
+            throw AutomationError.ambiguous(name: name, candidates: matches.map { ["id": $0.automation.id, "home": $0.home.name] })
+        }
+    }
+
+    // MARK: - Detail
+
+    static func describe(_ resolved: ResolvedAutomation) -> [String: Any] {
+        let automation = resolved.automation
+        var result = summary(automation)
+        result["home"] = resolved.home.name
+        switch automation.kind {
+        case .timer(let fireDate, let recurrence):
+            result["type"] = "timer"
+            result["fireDate"] = timestamp(fireDate)
+            result["recurrence"] = recurrence ?? NSNull()
+        case .event(let events, let endEvents, let conditions, let weekdays, let once):
+            result["type"] = "event"
+            result["events"] = events.map { describe($0).json }
+            result["endEvents"] = endEvents.map { describe($0).json }
+            result["conditions"] = conditions ?? NSNull()
+            result["days"] = weekdays.filter { (1...7).contains($0) }.sorted().map { dayNames[$0 - 1] }
+            result["once"] = once
+        case .other(let name):
+            result["type"] = "other"
+            result["description"] = name
+        }
+        result["scenes"] = automation.scenes.map { scene -> [String: Any] in
+            var entry = SceneAccess.summary(scene)
+            entry["ownedByAutomation"] = scene.kind == .triggerOwned
+            entry["actions"] = SceneAccess.ordered(scene.actions).map(SceneAccess.entry(for:))
+            return entry
+        }
+        if automation.scenes.allSatisfy({ $0.actions.isEmpty }) {
+            result["note"] = "HomeKit reports no actions for this automation. It may have been converted to a shortcut in the Home app, which third-party apps cannot see."
+        }
+        return result
+    }
+
+    // MARK: - Enabling
+
+    static func setEnabled(_ enabled: Bool, for resolved: ResolvedAutomation) async throws -> [String: Any] {
+        let was = resolved.automation.isEnabled
+        if was != enabled { try await resolved.home.setEnabled(enabled, for: resolved.automation) }
+        let now = (resolved.home.automations.first { $0.id == resolved.automation.id } ?? resolved.automation).isEnabled
+        return ["success": true, "id": resolved.automation.id, "name": resolved.automation.name, "home": resolved.home.name,
+                "previous": was, "requested": enabled, "enabled": now, "confirmed": now == enabled, "changed": was != enabled]
+    }
+
+    // MARK: - Creating and deleting
+
+    private static func weekdays(_ arguments: [String: Any]) throws -> [Int] {
+        guard let raw = arguments["days"], !(raw is NSNull) else { return [] }
+        guard let list = raw as? [String] else { throw AutomationError.invalid(field: "days", reason: "expected a list such as [\"mon\", \"tue\"]") }
+        var result: [Int] = []
+        for item in list {
+            let key = String(item.trimmingCharacters(in: .whitespacesAndNewlines).lowercased().prefix(3))
+            guard let index = dayNames.firstIndex(of: key) else {
+                throw AutomationError.invalid(field: "days", reason: "'\(item)' is not a day; use \(dayNames.joined(separator: ", "))")
+            }
+            if !result.contains(index + 1) { result.append(index + 1) }
+        }
+        return result.sorted()
+    }
+
+    private static func trigger(_ arguments: [String: Any], home: AutomationHomeModel) throws -> AutomationTriggerSpec {
+        guard let type = try string("type", in: arguments)?.lowercased() else {
+            throw AutomationError.invalid(field: "trigger", reason: "give 'type': time, sunrise, sunset or characteristic")
+        }
+        switch type {
+        case "time":
+            let parts = (try string("time", in: arguments) ?? "").split(separator: ":").map { Int($0) }
+            guard parts.count == 2, let hour = parts[0], let minute = parts[1], (0...23).contains(hour), (0...59).contains(minute) else {
+                throw AutomationError.invalid(field: "time", reason: "expected 24-hour HH:MM, such as 07:30")
+            }
+            return .time(hour: hour, minute: minute)
+        case "sunrise", "sunset":
+            var offset = 0
+            if let raw = arguments["offset_minutes"], !(raw is NSNull) {
+                guard let number = raw as? NSNumber, !MCPJSON.isBoolean(number), let value = Int(exactly: number.doubleValue), abs(value) <= 720 else {
+                    throw AutomationError.invalid(field: "offset_minutes", reason: "expected whole minutes between -720 and 720")
+                }
+                offset = value
+            }
+            return .sun(type == "sunrise" ? .sunrise : .sunset, offsetMinutes: offset)
+        case "characteristic":
+            guard let query = try string("characteristic", in: arguments) else {
+                throw AutomationError.invalid(field: "characteristic", reason: "give the characteristic to watch, such as MotionDetected")
+            }
+            guard let raw = arguments["value"], !(raw is NSNull) else {
+                throw AutomationError.invalid(field: "value", reason: "give the value that starts the automation")
+            }
+            do {
+                var addressing = arguments
+                addressing.removeValue(forKey: "service")
+                let device = try DeviceResolver(homes: [home]).resolve(DeviceSelector(arguments: addressing))
+                let located = try CharacteristicAccess.locate(query, on: device, service: try string("service", in: arguments))
+                guard located.characteristic.properties.notifying else {
+                    throw AutomationError.invalid(field: "characteristic", reason: "\(located.name) on '\(device.accessory.name)' does not report changes, so it cannot start an automation")
+                }
+                guard let kind = located.kind else { throw CharacteristicError.unsupportedFormat(name: located.name, format: "unknown") }
+                let value = try CharacteristicValue.coerce(raw, name: located.name, kind: kind,
+                                                           metadata: located.characteristic.metadata, catalogue: located.entry)
+                return .characteristic(located.characteristic, value: value)
+            } catch let error as AddressingError {
+                throw AutomationError.invalid(field: "trigger", reason: error.message, fields: error.fields)
+            } catch let error as CharacteristicError {
+                throw AutomationError.invalid(field: "trigger", reason: error.message, fields: error.fields)
+            }
+        default:
+            throw AutomationError.invalid(field: "type", reason: "'\(type)' cannot be created here; use time, sunrise, sunset or characteristic")
+        }
+    }
+
+    /// Validates a `create_automation` call. Nothing is created.
+    static func plan(_ arguments: [String: Any], in homes: [AutomationHomeModel]) throws -> (home: AutomationHomeModel, spec: AutomationSpec) {
+        let home = try self.home(try string("home", in: arguments), in: homes)
+        guard let name = try string("name", in: arguments) else { throw AutomationError.invalid(field: "name", reason: "give the new automation a name") }
+        if home.automations.contains(where: { same($0.name, name) }) { throw AutomationError.nameTaken(name: name) }
+        guard let triggerArguments = arguments["trigger"] as? [String: Any] else {
+            throw AutomationError.invalid(field: "trigger", reason: "expected an object with 'type'")
+        }
+        let trigger = try self.trigger(triggerArguments, home: home)
+
+        guard let wanted = arguments["scenes"] as? [String], !wanted.isEmpty else {
+            throw AutomationError.invalid(field: "scenes", reason: "give at least one scene id or name to run")
+        }
+        let available = home.scenes.filter { $0.kind != .triggerOwned }
+        let scenes = try wanted.map { query -> SceneModel in
+            let matches = available.filter { same($0.id, query) || same($0.name, query) }
+            guard let scene = matches.first, matches.count == 1 else {
+                if matches.count > 1 { throw AutomationError.invalid(field: "scenes", reason: "\(matches.count) scenes are named '\(query)'; use the id") }
+                throw AutomationError.sceneNotFound(query: query, available: available.map(\.name))
+            }
+            return scene
+        }
+
+        var enabled = true
+        if let raw = arguments["enabled"], !(raw is NSNull) {
+            guard let number = raw as? NSNumber, MCPJSON.isBoolean(number) else { throw AutomationError.invalid(field: "enabled", reason: "expected true or false") }
+            enabled = number.boolValue
+        }
+        return (home, AutomationSpec(name: name, trigger: trigger, weekdays: try weekdays(triggerArguments), scenes: scenes, enabled: enabled))
+    }
+
+    /// What a spec will create, for a dry run and for the result.
+    static func describe(_ spec: AutomationSpec, home: AutomationHomeModel) -> [String: Any] {
+        let event: AutomationEvent
+        switch spec.trigger {
+        case .time(let hour, let minute): event = .time(hour: hour, minute: minute)
+        case .sun(let sun, let offset): event = .sun(sun, offsetMinutes: offset)
+        case .characteristic(let characteristic, let value):
+            let owner = home.accessories.lazy.compactMap { accessory -> (AccessoryModel, ServiceModel)? in
+                accessory.services.first { $0.characteristics.contains { $0.id == characteristic.id } }.map { (accessory, $0) }
+            }.first
+            event = .characteristic(AutomationCharacteristic(characteristic: characteristic, service: owner?.1, accessory: owner?.0), value: value)
+        }
+        return [
+            "name": spec.name, "home": home.name, "enabled": spec.enabled,
+            "trigger": triggerSummary(.event(events: [event], endEvents: [], conditions: nil, weekdays: spec.weekdays, once: false)),
+            "event": describe(event).json,
+            "days": spec.weekdays.map { dayNames[$0 - 1] },
+            "scenes": spec.scenes.map { ["id": $0.id, "name": $0.name] }
+        ]
+    }
+
+    static func create(_ arguments: [String: Any], in homes: [AutomationHomeModel], dryRun: Bool) async throws -> [String: Any] {
+        let (home, spec) = try plan(arguments, in: homes)
+        var result = describe(spec, home: home)
+        result["dryRun"] = dryRun
+        guard !dryRun else { return result }
+        let created = try await home.createAutomation(spec)
+        result["success"] = true
+        result["id"] = created.id
+        result["enabled"] = created.isEnabled
+        if created.isEnabled != spec.enabled {
+            result["note"] = "The automation was created but could not be enabled. Event automations need a home hub (Apple TV or HomePod)."
+        }
+        return result
+    }
+
+    static func delete(_ resolved: ResolvedAutomation) async throws -> [String: Any] {
+        let summary = summary(resolved.automation)
+        try await resolved.home.deleteAutomation(resolved.automation)
+        return ["success": true, "deleted": summary, "home": resolved.home.name, "id": resolved.automation.id, "name": resolved.automation.name]
+    }
+}

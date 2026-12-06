@@ -20,7 +20,7 @@ Native macOS HomeKit integration for AI assistants via the Model Context Protoco
 | Folder | Contents |
 | --- | --- |
 | `App/` | `AppDelegate`, `HeadlessWindow`, `LaunchResponsibility` |
-| `Core/` | HomeKit-free logic, unit-tested with `swift test`: `MCP`, `Addressing`, `Catalogue`, `Characteristics`, `Devices`, `Scenes`, `Television`, `Batch`, `Climate`, `Recorder`, `Safety` (change log) |
+| `Core/` | HomeKit-free logic, unit-tested with `swift test`: `MCP`, `Addressing`, `Catalogue`, `Characteristics`, `Devices`, `Scenes`, `Automations`, `Television`, `Batch`, `Climate`, `Recorder`, `Safety` (change log) |
 | `MCP/` | `MCPServer` (stdio loop) and `Tools/` (tool definitions) |
 | `HomeKit/` | `HomeKitManager`, `HomeKitAdapters`, `HomeKitSceneAdapters`, `CameraManager` |
 | `Events/` | `HomeRecorder` (delegate of every home and accessory; writes the event database) |
@@ -37,6 +37,8 @@ Device tools resolve their target with `DeviceSelector` and `DeviceResolver` (`C
 Generic characteristic access (`get_accessory`, `read_characteristic`, `write_characteristic`) lives in `CharacteristicAccess` (`Core/Characteristics`): describe, locate, validate, read with cached fallback, write with read-back. Later control tools should write through it rather than calling HomeKit directly.
 
 Scenes are `SceneAccess` (`Core/Scenes`), backed by `HomeKit/HomeKitSceneAdapters.swift` and exposed in `MCP/Tools/SceneTools.swift`. Changes that are not a single characteristic write go through `ToolSupport.logged` so they reach the change log.
+
+Automations are `AutomationAccess` (`Core/Automations`), backed by `HomeKit/HomeKitAutomationAdapters.swift` and exposed in `MCP/Tools/AutomationTools.swift`: `HMTrigger`s are listed and explained, enabled and disabled, created (one time, sun or characteristic event that runs existing scenes) and deleted. Changes go through `ToolSupport.logged`.
 
 Televisions are `TVAccess` (`Core/Television`), exposed in `MCP/Tools/TVTools.swift`: a TV is any accessory with a Television service; inputs come from its InputSource services and volume from its Speaker service. Every TV write goes through `CharacteristicAccess.write` inside `ToolSupport.audited`.
 
