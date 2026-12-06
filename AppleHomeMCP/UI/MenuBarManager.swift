@@ -106,7 +106,7 @@ class MenuBarManager: NSObject {
         let addItemSel = NSSelectorFromString("addItem:")
 
         // Header item (disabled)
-        if let headerItem = createMenuItem(title: "HomeMCPBridge", action: nil, keyEquivalent: "") {
+        if let headerItem = createMenuItem(title: "AppleHomeMCP", action: nil, keyEquivalent: "") {
             headerItem.setValue(false, forKey: "enabled")
             newMenu.perform(addItemSel, with: headerItem)
         }
@@ -213,7 +213,7 @@ class MenuBarManager: NSObject {
     }
 
     func doCopyConfig() {
-        let execPath = Bundle.main.executablePath ?? "/Applications/HomeMCPBridge.app/Contents/MacOS/HomeMCPBridge"
+        let execPath = Bundle.main.executablePath ?? "/Applications/AppleHomeMCP.app/Contents/MacOS/AppleHomeMCP"
         let config = """
         {
           "mcpServers": {

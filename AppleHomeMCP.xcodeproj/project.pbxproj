@@ -7,27 +7,27 @@
 	objects = {
 
 /* Begin PBXFileReference section */
-		AAA00006 /* HomeMCPBridge.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = HomeMCPBridge.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		AAA00006 /* AppleHomeMCP.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = AppleHomeMCP.app; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
 
 /* Begin PBXFileSystemSynchronizedBuildFileExceptionSet section */
-		AAA00030 /* Exceptions for "HomeMCPBridge" folder in "HomeMCPBridge" target */ = {
+		AAA00030 /* Exceptions for "AppleHomeMCP" folder in "AppleHomeMCP" target */ = {
 			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
 			membershipExceptions = (
-				HomeMCPBridge.entitlements,
+				AppleHomeMCP.entitlements,
 				Info.plist,
 			);
-			target = AAA00014 /* HomeMCPBridge */;
+			target = AAA00014 /* AppleHomeMCP */;
 		};
 /* End PBXFileSystemSynchronizedBuildFileExceptionSet section */
 
 /* Begin PBXFileSystemSynchronizedRootGroup section */
-		AAA00011 /* HomeMCPBridge */ = {
+		AAA00011 /* AppleHomeMCP */ = {
 			isa = PBXFileSystemSynchronizedRootGroup;
 			exceptions = (
-				AAA00030 /* Exceptions for "HomeMCPBridge" folder in "HomeMCPBridge" target */,
+				AAA00030 /* Exceptions for "AppleHomeMCP" folder in "AppleHomeMCP" target */,
 			);
-			path = HomeMCPBridge;
+			path = AppleHomeMCP;
 			sourceTree = "<group>";
 		};
 /* End PBXFileSystemSynchronizedRootGroup section */
@@ -46,7 +46,7 @@
 		AAA00010 = {
 			isa = PBXGroup;
 			children = (
-				AAA00011 /* HomeMCPBridge */,
+				AAA00011 /* AppleHomeMCP */,
 				AAA00012 /* Products */,
 			);
 			sourceTree = "<group>";
@@ -54,7 +54,7 @@
 		AAA00012 /* Products */ = {
 			isa = PBXGroup;
 			children = (
-				AAA00006 /* HomeMCPBridge.app */,
+				AAA00006 /* AppleHomeMCP.app */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -62,9 +62,9 @@
 /* End PBXGroup section */
 
 /* Begin PBXNativeTarget section */
-		AAA00014 /* HomeMCPBridge */ = {
+		AAA00014 /* AppleHomeMCP */ = {
 			isa = PBXNativeTarget;
-			buildConfigurationList = AAA00015 /* Build configuration list for PBXNativeTarget "HomeMCPBridge" */;
+			buildConfigurationList = AAA00015 /* Build configuration list for PBXNativeTarget "AppleHomeMCP" */;
 			buildPhases = (
 				AAA00016 /* Sources */,
 				AAA00009 /* Frameworks */,
@@ -74,11 +74,11 @@
 			dependencies = (
 			);
 			fileSystemSynchronizedGroups = (
-				AAA00011 /* HomeMCPBridge */,
+				AAA00011 /* AppleHomeMCP */,
 			);
-			name = HomeMCPBridge;
-			productName = HomeMCPBridge;
-			productReference = AAA00006 /* HomeMCPBridge.app */;
+			name = AppleHomeMCP;
+			productName = AppleHomeMCP;
+			productReference = AAA00006 /* AppleHomeMCP.app */;
 			productType = "com.apple.product-type.application";
 		};
 /* End PBXNativeTarget section */
@@ -96,7 +96,7 @@
 					};
 				};
 			};
-			buildConfigurationList = AAA00018 /* Build configuration list for PBXProject "HomeMCPBridge" */;
+			buildConfigurationList = AAA00018 /* Build configuration list for PBXProject "AppleHomeMCP" */;
 			preferredProjectObjectVersion = 77;
 			developmentRegion = en;
 			hasScannedForEncodings = 0;
@@ -109,7 +109,7 @@
 			projectDirPath = "";
 			projectRoot = "";
 			targets = (
-				AAA00014 /* HomeMCPBridge */,
+				AAA00014 /* AppleHomeMCP */,
 			);
 		};
 /* End PBXProject section */
@@ -251,18 +251,18 @@
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
-				CODE_SIGN_ENTITLEMENTS = HomeMCPBridge/HomeMCPBridge.entitlements;
+				CODE_SIGN_ENTITLEMENTS = AppleHomeMCP/AppleHomeMCP.entitlements;
 				CODE_SIGN_IDENTITY = "Apple Development";
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
 				DERIVE_MACCATALYST_PRODUCT_BUNDLE_IDENTIFIER = NO;
-				DEVELOPMENT_TEAM = XL4RAH5J96;
+				DEVELOPMENT_TEAM = "";
 				ENABLE_HARDENED_RUNTIME = YES;
 				GENERATE_INFOPLIST_FILE = YES;
-				INFOPLIST_FILE = HomeMCPBridge/Info.plist;
+				INFOPLIST_FILE = AppleHomeMCP/Info.plist;
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.utilities";
 				INFOPLIST_KEY_LSUIElement = NO;
-				INFOPLIST_KEY_NSHomeKitUsageDescription = "HomeMCPBridge needs access to HomeKit to discover and control your smart home devices.";
+				INFOPLIST_KEY_NSHomeKitUsageDescription = "AppleHomeMCP needs access to HomeKit to discover and control your smart home devices.";
 				INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES;
 				INFOPLIST_KEY_UILaunchStoryboardName = "";
 				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad = "UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
@@ -272,7 +272,7 @@
 					"@executable_path/../Frameworks",
 				);
 				MARKETING_VERSION = 1.0;
-				PRODUCT_BUNDLE_IDENTIFIER = com.homemcp.bridge;
+				PRODUCT_BUNDLE_IDENTIFIER = com.swiftj.AppleHomeMCP;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD = NO;
 				SUPPORTS_MACCATALYST = YES;
@@ -285,18 +285,18 @@
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
-				CODE_SIGN_ENTITLEMENTS = HomeMCPBridge/HomeMCPBridge.entitlements;
+				CODE_SIGN_ENTITLEMENTS = AppleHomeMCP/AppleHomeMCP.entitlements;
 				CODE_SIGN_IDENTITY = "Apple Development";
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
 				DERIVE_MACCATALYST_PRODUCT_BUNDLE_IDENTIFIER = NO;
-				DEVELOPMENT_TEAM = XL4RAH5J96;
+				DEVELOPMENT_TEAM = "";
 				ENABLE_HARDENED_RUNTIME = YES;
 				GENERATE_INFOPLIST_FILE = YES;
-				INFOPLIST_FILE = HomeMCPBridge/Info.plist;
+				INFOPLIST_FILE = AppleHomeMCP/Info.plist;
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.utilities";
 				INFOPLIST_KEY_LSUIElement = NO;
-				INFOPLIST_KEY_NSHomeKitUsageDescription = "HomeMCPBridge needs access to HomeKit to discover and control your smart home devices.";
+				INFOPLIST_KEY_NSHomeKitUsageDescription = "AppleHomeMCP needs access to HomeKit to discover and control your smart home devices.";
 				INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES;
 				INFOPLIST_KEY_UILaunchStoryboardName = "";
 				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad = "UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
@@ -306,7 +306,7 @@
 					"@executable_path/../Frameworks",
 				);
 				MARKETING_VERSION = 1.0;
-				PRODUCT_BUNDLE_IDENTIFIER = com.homemcp.bridge;
+				PRODUCT_BUNDLE_IDENTIFIER = com.swiftj.AppleHomeMCP;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD = NO;
 				SUPPORTS_MACCATALYST = YES;
@@ -318,7 +318,7 @@
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
-		AAA00015 /* Build configuration list for PBXNativeTarget "HomeMCPBridge" */ = {
+		AAA00015 /* Build configuration list for PBXNativeTarget "AppleHomeMCP" */ = {
 			isa = XCConfigurationList;
 			buildConfigurations = (
 				AAA00021 /* Debug */,
@@ -327,7 +327,7 @@
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;
 		};
-		AAA00018 /* Build configuration list for PBXProject "HomeMCPBridge" */ = {
+		AAA00018 /* Build configuration list for PBXProject "AppleHomeMCP" */ = {
 			isa = XCConfigurationList;
 			buildConfigurations = (
 				AAA00019 /* Debug */,

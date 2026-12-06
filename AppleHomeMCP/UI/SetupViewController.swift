@@ -50,7 +50,7 @@ class SetupViewController: UIViewController {
         ])
         lastView = mcpDesc
 
-        let execPath = Bundle.main.executablePath ?? "/Applications/HomeMCPBridge.app/Contents/MacOS/HomeMCPBridge"
+        let execPath = Bundle.main.executablePath ?? "/Applications/AppleHomeMCP.app/Contents/MacOS/AppleHomeMCP"
         let configCode = """
 {
   "mcpServers": {
@@ -249,7 +249,7 @@ Events are sent as JSON with this format:
     }
 
     @objc private func copyConfig() {
-        let execPath = Bundle.main.executablePath ?? "/Applications/HomeMCPBridge.app/Contents/MacOS/HomeMCPBridge"
+        let execPath = Bundle.main.executablePath ?? "/Applications/AppleHomeMCP.app/Contents/MacOS/AppleHomeMCP"
         let config = """
 {
   "mcpServers": {

@@ -24,7 +24,7 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         windowScene.sizeRestrictions?.maximumSize = CGSize(width: 1200, height: 900)
 
         // Set window title
-        windowScene.title = "HomeMCPBridge"
+        windowScene.title = "AppleHomeMCP"
 
         // Set up menu bar and status item
         MenuBarManager.shared.setup(windowScene: windowScene)
@@ -57,7 +57,7 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         // Remove unwanted menus
         builder.remove(menu: .format)
 
-        // === App Menu (HomeMCPBridge) ===
+        // === App Menu (AppleHomeMCP) ===
         // Add Preferences to app menu
         let preferencesAction = UIKeyCommand(
             title: "Settings…",
@@ -67,7 +67,7 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate {
             modifierFlags: .command
         )
 
-        let aboutAction = UIAction(title: "About HomeMCPBridge", image: UIImage(systemName: "info.circle")) { _ in
+        let aboutAction = UIAction(title: "About AppleHomeMCP", image: UIImage(systemName: "info.circle")) { _ in
             self.showAbout()
         }
 
@@ -133,8 +133,8 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         builder.insertChild(viewMenuItems, atEndOfMenu: .view)
 
         // === Help Menu ===
-        let helpAction = UIAction(title: "HomeMCPBridge Help", image: UIImage(systemName: "questionmark.circle")) { _ in
-            if let url = URL(string: "https://github.com/coalsi/HomeMCPBridge") {
+        let helpAction = UIAction(title: "AppleHomeMCP Help", image: UIImage(systemName: "questionmark.circle")) { _ in
+            if let url = URL(string: "https://github.com/swiftj/AppleHomeMCP") {
                 UIApplication.shared.open(url)
             }
         }
@@ -157,8 +157,8 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         let build = Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "1"
 
         let alert = UIAlertController(
-            title: "HomeMCPBridge",
-            message: "Version \(version) (\(build))\n\nNative macOS HomeKit integration for AI assistants via the Model Context Protocol.\n\n© 2024 HomeMCPBridge",
+            title: "AppleHomeMCP",
+            message: "Version \(version) (\(build))\n\nNative macOS HomeKit integration for AI assistants via the Model Context Protocol.\n\n© 2024 AppleHomeMCP",
             preferredStyle: .alert
         )
         alert.addAction(UIAlertAction(title: "OK", style: .default))
@@ -168,7 +168,7 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     func exportLog() {
         let logEntries = ActivityLog.shared.getEntries()
         let logContent = logEntries.joined(separator: "\n")
-        let tempURL = FileManager.default.temporaryDirectory.appendingPathComponent("HomeMCPBridge.log")
+        let tempURL = FileManager.default.temporaryDirectory.appendingPathComponent("AppleHomeMCP.log")
         try? logContent.write(to: tempURL, atomically: true, encoding: String.Encoding.utf8)
 
         let activityVC = UIActivityViewController(activityItems: [tempURL], applicationActivities: nil)

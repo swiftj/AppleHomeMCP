@@ -33,7 +33,7 @@ class StatusViewController: UIViewController {
 
         // Header
         let headerLabel = UILabel()
-        headerLabel.text = "HomeMCPBridge"
+        headerLabel.text = "AppleHomeMCP"
         headerLabel.font = .boldSystemFont(ofSize: 24)
         headerLabel.translatesAutoresizingMaskIntoConstraints = false
         contentView.addSubview(headerLabel)

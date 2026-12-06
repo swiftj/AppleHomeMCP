@@ -12,7 +12,7 @@ class AppDelegate: UIResponder, UIApplicationDelegate {
     let server = MCPServer()
 
     func application(_ application: UIApplication, didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?) -> Bool {
-        log("HomeMCPBridge v2.0.0 starting...")
+        log("AppleHomeMCP v2.0.0 starting...")
 
         #if targetEnvironment(macCatalyst)
         // CRITICAL: Set activation policy to Regular immediately so app appears in app switcher

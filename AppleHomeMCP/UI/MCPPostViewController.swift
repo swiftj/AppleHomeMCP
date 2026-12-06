@@ -319,7 +319,7 @@ def receive_event():
         let testPayload: [String: Any] = [
             "event_id": UUID().uuidString,
             "event_type": "test",
-            "source": "HomeMCPBridge",
+            "source": "AppleHomeMCP",
             "timestamp": ISO8601DateFormatter().string(from: Date()),
             "sensor": [
                 "name": "Test",
@@ -328,7 +328,7 @@ def receive_event():
                 "home": "Test Home"
             ],
             "data": [
-                "message": "This is a test event from HomeMCPBridge"
+                "message": "This is a test event from AppleHomeMCP"
             ]
         ]
 

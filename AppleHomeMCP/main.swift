@@ -6,7 +6,7 @@ import UIKit
 import AppKit
 #endif
 
-/// HomeMCPBridge - Native macOS Menu Bar App for HomeKit MCP Server
+/// AppleHomeMCP - Native macOS Menu Bar App for HomeKit MCP Server
 ///
 /// Features:
 /// - Menu bar icon with status (on Mac Catalyst)

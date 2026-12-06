@@ -163,7 +163,7 @@ class MCPPostManager {
             var request = URLRequest(url: url)
             request.httpMethod = "POST"
             request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-            request.setValue("HomeMCPBridge/1.0", forHTTPHeaderField: "User-Agent")
+            request.setValue("AppleHomeMCP/1.0", forHTTPHeaderField: "User-Agent")
 
             do {
                 request.httpBody = try JSONSerialization.data(withJSONObject: payload)

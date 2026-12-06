@@ -123,7 +123,7 @@ class MCPServer {
             respond(id: id, result: [
                 "protocolVersion": "2024-11-05",
                 "capabilities": ["tools": [:]],
-                "serverInfo": ["name": "HomeMCPBridge", "version": "1.0.0"]
+                "serverInfo": ["name": "AppleHomeMCP", "version": "1.0.0"]
             ])
 
         case "notifications/initialized":

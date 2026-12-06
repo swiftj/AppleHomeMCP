@@ -56,7 +56,7 @@ DerivedData/
 *.dSYM
 
 # Build artifacts
-HomeMCPBridge.app/
+AppleHomeMCP.app/
 
 # Local MCP config (user-specific paths)
 .mcp.json
