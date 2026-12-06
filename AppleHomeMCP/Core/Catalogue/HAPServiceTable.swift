@@ -52,7 +52,15 @@ extension HAPCatalogue {
         s("112", "Microphone", "microphone"),
         s("113", "Speaker", "speaker", aliases: ["TelevisionSpeaker"]),
         s("121", "Doorbell", "doorbell"),
+        s("204", "CameraRecordingManagement", "camera_recording", userFacing: false),
+        s("21A", "CameraOperatingMode", "camera_operating_mode", userFacing: false),
         s("228", "SmartSpeaker", "smart_speaker"),
+        s("22A", "WiFiTransport", "wifi_transport", userFacing: false),
+        s("236", "FirmwareUpdate", "firmware_update", userFacing: false),
+        s("237", "Diagnostics", "diagnostics", userFacing: false),
+        s("239", "AccessoryRuntimeInformation", "runtime_information", userFacing: false),
+        s("267", "AssetUpdate", "asset_update", userFacing: false),
+        s("270", "AccessoryMetrics", "accessory_metrics", userFacing: false),
     ]
 
     private static func s(

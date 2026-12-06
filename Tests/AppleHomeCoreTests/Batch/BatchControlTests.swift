@@ -229,7 +229,8 @@ final class BatchControlTests: XCTestCase {
 
         var error = await refusal { try BatchPlanner.plan(everything, action: BatchAction(name: "explode"), homes: homes) }
         guard case .unknownAction(_, let available)? = error as? BatchError else { return XCTFail("expected unknownAction") }
-        XCTAssertEqual(available, ["on", "off", "brightness", "characteristic"])
+        XCTAssertEqual(available, BatchActionTable.actionNames)
+        XCTAssertTrue(available.contains("unlock") && available.contains("characteristic"))
 
         error = await refusal { try BatchPlanner.plan(everything, action: BatchAction(name: "brightness"), homes: homes) }
         guard case .missingValue? = error as? BatchError else { return XCTFail("expected missingValue") }

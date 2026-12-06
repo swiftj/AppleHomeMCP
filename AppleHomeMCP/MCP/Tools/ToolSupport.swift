@@ -27,7 +27,7 @@ enum ToolSupport {
         case let error as MCPToolError: return error
         case let error as AddressingError: return MCPToolError(error.message, extra: error.fields)
         case let error as CharacteristicError: return MCPToolError(error.message, extra: error.fields)
-        case let error as SecurityActionError: return MCPToolError(error.message, extra: error.fields)
+        case let error as DeviceError: return MCPToolError(error.message, extra: error.fields)
         case let error as SceneError: return MCPToolError(error.message, extra: error.fields)
         case let error as TVError: return MCPToolError(error.message, extra: error.fields)
         case let error as BatchError: return MCPToolError(error.message, extra: error.fields)
@@ -65,7 +65,7 @@ enum ToolSupport {
             let translated = toolError(error)
             // A HomeKit error means the write was attempted; anything else was stopped before the device.
             let attempted = !(error is MCPToolError || error is AddressingError || error is CharacteristicError
-                || error is SecurityActionError || error is SceneError || error is TVError)
+                || error is SceneError || error is TVError)
             record(ChangeLogEntry(
                 time: Date(), tool: tool,
                 deviceID: arguments["id"] as? String, deviceName: arguments["name"] as? String,
@@ -134,10 +134,12 @@ enum ToolSupport {
         }
     }
 
-    /// Records a call that was stopped before anything reached a device.
-    static func recordRefusal(tool: String, arguments: [String: Any], error: String) {
+    /// Records a call that failed: stopped before anything reached a device, or (`attempted`) refused by it.
+    static func recordRefusal(tool: String, arguments: [String: Any], error: String,
+                              detail: String? = nil, attempted: Bool = false) {
         record(ChangeLogEntry(time: Date(), tool: tool, deviceID: arguments["id"] as? String,
-                              deviceName: arguments["name"] as? String, result: .refused, error: error))
+                              deviceName: arguments["name"] as? String, characteristic: detail,
+                              result: attempted ? .failed : .refused, error: error))
     }
 
     private static func record(_ entry: ChangeLogEntry) {

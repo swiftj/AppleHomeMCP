@@ -87,12 +87,3 @@ class MCPServer {
         fflush(stdout)
     }
 }
-
-/// Runs a callback-style HomeKit call on the main queue and awaits its result.
-func onMainQueue<T>(_ body: @escaping (@escaping (T) -> Void) -> Void) async -> T {
-    await withCheckedContinuation { continuation in
-        DispatchQueue.main.async {
-            body { continuation.resume(returning: $0) }
-        }
-    }
-}

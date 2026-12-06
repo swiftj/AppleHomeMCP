@@ -8,7 +8,7 @@ This is a fork of [coalsi/HomeMCPBridge](https://github.com/coalsi/HomeMCPBridge
 
 ## Status
 
-Working today: the device, camera and motion tools inherited from upstream, generic characteristic access (`get_accessory`, `read_characteristic`, `write_characteristic`), control of locks, garage doors and alarms, scenes (list, inspect, run, create, edit, delete), televisions (power, input, remote keys, volume), batch control and batch state, climate (thermostats, heater-coolers, humidifiers, air purifiers), and a change log. Automations and the event history are planned; their HomeKit-free logic exists and is tested, but is not yet reachable through tools. Packaging as a Claude Desktop extension is not done yet.
+Working today: device listing, state and control for every common HomeKit device type (lights, switches, outlets, locks, garage doors, doors, windows and blinds, fans, security systems, valves, speakers, sensors, battery), generic characteristic access (`get_accessory`, `read_characteristic`, `write_characteristic`), scenes (list, inspect, run, create, edit, delete), televisions, climate, batch control and batch state, cameras, motion events and a change log. Automations, housekeeping and the event history are planned. Packaging as a Claude Desktop extension is not done yet.
 
 ## Requirements
 
@@ -57,10 +57,10 @@ This table is generated from the app's tool registry by `scripts/update-tool-doc
 <!-- tools:start -->
 | Tool | Risk tier | Description |
 | --- | --- | --- |
-| `list_devices` | Read | List all HomeKit devices with their ids, names, rooms, types, source, and reachability status. Devices with several controllable services also list them under 'services'. |
+| `list_devices` | Read | List HomeKit devices: id, name, room, home, type, reachability, manufacturer, model, battery where the device reports one, and each of its services with the actions control_device accepts for it. Optional filters: room, home, type (such as lock, light, window_covering, sensor), reachable and low_battery. |
 | `list_rooms` | Read | List all rooms in all HomeKit homes. |
-| `get_device_state` | Read | Get the current state of a HomeKit device (on/off, brightness, color, etc.). Address it by id, or by name with optional room and home. An ambiguous name returns the candidates. |
-| `control_device` | Control | Control a HomeKit device. Address it by id, or by name with optional room and home. Actions: on, off, toggle, brightness (0-100), color ({hue, saturation}); lock, unlock (locks); open, close (garage doors, doors); arm_home, arm_away, arm_night, disarm (security systems). |
+| `get_device_state` | Read | The current state of one device, read fresh: every readable value of each of its services by name, with enums decoded (lockCurrentState: secured, currentDoorState: closing, currentPosition: 40), the actions each service accepts, and battery. Address it by id, or by name with optional room and home; give 'service' for one service only. An ambiguous name returns the candidates. |
+| `control_device` | Control | Control one device and read the result back. Address it by id, or by name with optional room and home. Actions: on, off, toggle; brightness (0-100), color ({hue, saturation}), color_temperature (lights); lock, unlock (locks); open, close (garage doors, doors, windows, blinds); position (0-100), stop, tilt (blinds, windows, doors); speed (0-100), direction, oscillate (fans); arm_home, arm_away, arm_night, disarm (security systems); duration in seconds (valves); volume, mute, unmute (speakers); or characteristic, with 'characteristic' and 'value'. list_devices shows which actions each device accepts. |
 | `list_homes` | Read | List all HomeKit homes configured on this Mac. |
 | `get_accessory` | Read | One accessory in full: every service and characteristic with its value read from the device, format, unit, range, step, valid values and whether it is readable, writable and notifying, plus manufacturer, model and firmware. Address it by id, or by name with optional room and home. Values that could not be read are the cached ones, marked cached. |
 | `read_characteristic` | Read | Read one or more characteristics fresh from the device, by catalogue name (such as Brightness) or UUID. If the device cannot be reached, the cached value is returned and marked cached. |

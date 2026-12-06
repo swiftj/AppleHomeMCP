@@ -190,6 +190,7 @@ extension HAPCatalogue {
         c("118", "SetupEndpoints", .tlv, writable: true),
         c("119", "Volume", .int, unit: .percentage, writable: true),
         c("11A", "Mute", .bool, writable: true),
+        c("11B", "NightVision", .bool, writable: true),
         c("120", "StreamingStatus", .tlv),
         c("134", "TargetVisibilityState", .int, writable: true,
           enums: [0: "shown", 1: "hidden"]),

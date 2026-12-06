@@ -8,6 +8,8 @@ enum BatchError: Error, LocalizedError {
     case missingAction
     case unknownAction(name: String, available: [String])
     case missingValue(action: String)
+    /// The action's value has the wrong shape (a colour without a hue).
+    case invalidValue(reason: String)
     /// The raw action was given without a characteristic.
     case missingCharacteristic
     case unknownType(type: String, available: [String])
@@ -27,6 +29,8 @@ enum BatchError: Error, LocalizedError {
             return "Unknown action: \(name)"
         case .missingValue(let action):
             return "Action '\(action)' needs a 'value'"
+        case .invalidValue(let reason):
+            return reason
         case .missingCharacteristic:
             return "Action '\(BatchAction.rawName)' needs a 'characteristic'"
         case .unknownType(let type, _):
@@ -46,7 +50,7 @@ enum BatchError: Error, LocalizedError {
             return ["actions": available]
         case .unknownType(_, let available):
             return ["types": available]
-        case .invalidSelection, .missingAction, .missingValue, .missingCharacteristic,
+        case .invalidSelection, .missingAction, .missingValue, .invalidValue, .missingCharacteristic,
              .zonesNotSupported, .zoneNotFound, .dryRunPlan:
             return [:]
         }

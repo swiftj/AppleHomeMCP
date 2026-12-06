@@ -452,6 +452,15 @@ Recorded on 6 December 2026 while doing step 0. They correct or sharpen the sect
 - The safe-range clamp in the design notes above was dropped (decision of 6 December 2026): the device's own range is the only limit.
 - Only a thermostat exists in this home, so heater-coolers, humidifiers and air purifiers are covered by unit tests only.
 
+### More device types (item 5), 6 December 2026
+
+- One action table (`BatchActionTable`) now serves `control_device` and `control_devices`: on, off, toggle, brightness, color, color_temperature, lock, unlock, open, close, position, stop, tilt, speed, direction, oscillate, arm_home, arm_away, arm_night, disarm, duration, volume, mute, unmute, and the raw `characteristic` action. `control_device` is the batch core applied to one device; the upstream control code in `HomeKitManager` and the separate `SecurityActions` are gone.
+- `list_devices` takes its types from the catalogue, lists every user-facing service with the actions it accepts, reports battery, and filters by room, home, type, reachable and low_battery. `get_device_state` returns every readable value by name with enums decoded.
+- Checked against the real home without changing anything: the lock, 8 window coverings, 2 security systems, 5 sensors, the thermostat and both TVs are typed correctly (they were 20 `unknown` before). 7 accessories remain `unknown`: bridges and a vacuum that publish no standard service. Three devices report a battery. Dry runs plan "lock every lock", "all blinds to 50" and "arm night" correctly.
+- The catalogue now names the Apple services seen here that it lacked (camera recording and operating mode, Wi-Fi transport, firmware update, diagnostics, runtime information, asset update, metrics) and `NightVision`. The remaining unnamed services and characteristics are vendor-private (Aqara, ecobee) and are left out of `get_device_state` unless asked for by service.
+- This home has no fan v2, valve, irrigation system, door, window or garage door, so those actions are covered by unit tests only. Button presses wait for item 10.
+- The `control_device` result changed shape: it is now the device entry with a `writes` list (previous, requested, read-back, confirmed) rather than `newState`.
+
 ### Hand tests saved for the end
 
 Nothing below has been run against a real device; John asked to do them together once all code is written.
@@ -462,6 +471,7 @@ Nothing below has been run against a real device; John asked to do them together
 - `set_tv_power` off and on for each TV; `send_tv_key` arrows and select; `set_tv_volume` up, down, set, mute and unmute; a TV action added to a scene with `update_scene`.
 - `control_devices`: all lights in one room off and on in one call, with per-device read-back; a list of different device and action pairs; one unreachable device in the selection.
 - `set_climate` on the thermostat: a setpoint change and a mode change, compared with the Home app.
+- `control_device` through the new path: a light on, off, toggle and brightness; a blind `position`, `open`, `close`; `lock` and `unlock`; an alarm `arm_night` and `disarm`; `control_devices` with `lock` on the lock filter.
 - No stray window in Mission Control or Cmd-Tab while a client has the server running; reads still work after sleep and screen lock.
 - First launch from Finder still shows the HomeKit permission prompt.
 

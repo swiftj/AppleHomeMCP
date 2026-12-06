@@ -20,9 +20,9 @@ Native macOS HomeKit integration for AI assistants via the Model Context Protoco
 | Folder | Contents |
 | --- | --- |
 | `App/` | `AppDelegate`, `HeadlessWindow`, `LaunchResponsibility` |
-| `Core/` | HomeKit-free logic, unit-tested with `swift test`: `MCP`, `Addressing`, `Catalogue`, `Characteristics`, `Scenes`, `Television`, `Batch`, `Climate`, `Safety` (change log), and (not yet wired to tools) `Recorder` |
+| `Core/` | HomeKit-free logic, unit-tested with `swift test`: `MCP`, `Addressing`, `Catalogue`, `Characteristics`, `Devices`, `Scenes`, `Television`, `Batch`, `Climate`, `Safety` (change log), and (not yet wired to tools) `Recorder` |
 | `MCP/` | `MCPServer` (stdio loop) and `Tools/` (tool definitions) |
-| `HomeKit/` | `HomeKitManager`, `HomeKitAdapters`, `CameraManager`, `DeviceSummary` |
+| `HomeKit/` | `HomeKitManager`, `HomeKitAdapters`, `HomeKitSceneAdapters`, `CameraManager` |
 | `Events/` | `MotionSensorManager`, `ContactSensorManager` |
 | `Support/` | `ActivityLog` (the `log` function, to stderr) |
 
@@ -40,6 +40,8 @@ Scenes are `SceneAccess` (`Core/Scenes`), backed by `HomeKit/HomeKitSceneAdapter
 
 Televisions are `TVAccess` (`Core/Television`), exposed in `MCP/Tools/TVTools.swift`: a TV is any accessory with a Television service; inputs come from its InputSource services and volume from its Speaker service. Every TV write goes through `CharacteristicAccess.write` inside `ToolSupport.audited`.
 
+Device listing, state and single-device control are `DeviceListing` and `DeviceControl` (`Core/Devices`), exposed in `MCP/Tools/DeviceTools.swift`. Named actions (on, lock, position, arm_night and so on) live in one table, `BatchActionTable` (`Core/Batch`), shared by `control_device` and `control_devices`: add an action there, never in a tool. `HomeKitManager` now only owns the `HMHomeManager` and lists homes and rooms.
+
 Batch control is `Core/Batch` (selection, planner, executor, state), exposed in `MCP/Tools/BatchTools.swift`; zones come from `HMHome.zones` and each write is recorded with `ToolSupport.recordBatch`.
 
 Climate is `ClimateControl` (`Core/Climate`), exposed in `MCP/Tools/ClimateTools.swift`; each field written is recorded with `ToolSupport.recordFields`.
@@ -48,7 +50,7 @@ Climate is `ClimateControl` (`Core/Climate`), exposed in `MCP/Tools/ClimateTools
 
 ## No restrictions of our own
 
-John's decision (6 December 2026): the server adds no restrictions beyond what HomeKit enforces. Locks, garage doors, doors and security systems are written like any other device, by `control_device` (lock, unlock, open, close, arm_*, disarm via `SecurityActions` in `Core/Characteristics`), `write_characteristic`, and the batch and scene cores. Do not add allowlists, modes, confirmation steps, rate limits or refusals by device type. Permission to call a tool belongs to the MCP client.
+John's decision (6 December 2026): the server adds no restrictions beyond what HomeKit enforces. Locks, garage doors, doors and security systems are written like any other device, by `control_device` and `control_devices` (lock, unlock, open, close, arm_*, disarm in `BatchActionTable`), `write_characteristic` and scenes. Do not add allowlists, modes, confirmation steps, rate limits or refusals by device type. Permission to call a tool belongs to the MCP client.
 
 What remains is not a restriction: values are validated against the device's own metadata before a write; `tools/list` carries read-only annotations from each tool's risk tier; `RiskTier.secure` and `writeTier` are labels only; and write tools run inside `ToolSupport.audited`, which appends to the change log at `~/Library/Application Support/AppleHomeMCP/changes.jsonl`, read by `get_change_log`.
 
@@ -79,7 +81,7 @@ Two compiler warnings predate the fork: `NSLock` use in an async context in `Cam
 
 - `AppleHomeMCP/MCP/Tools/` - tool definitions
 - `AppleHomeMCP/Core/` - registry, dispatcher, addressing, characteristic catalogue
-- `AppleHomeMCP/HomeKit/HomeKitManager.swift` - device listing, state and control
+- `AppleHomeMCP/HomeKit/HomeKitManager.swift` - the home manager; `HomeKitAdapters.swift` wraps HomeKit objects for the core
 - `AppleHomeMCP/AppleHomeMCP.entitlements` - HomeKit entitlement
 - `AppleHomeMCP/Info.plist` - app configuration
 - `ROADMAP.md` - scope and build order for the fork
