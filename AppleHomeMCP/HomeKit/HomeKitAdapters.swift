@@ -74,11 +74,13 @@ struct HKCharacteristic: CharacteristicModel {
         )
     }
 
+    @MainActor
     func read() async throws -> Any? {
         try await characteristic.readValue()
         return characteristic.value
     }
 
+    @MainActor
     func write(_ value: Any?) async throws {
         try await characteristic.writeValue(value)
     }

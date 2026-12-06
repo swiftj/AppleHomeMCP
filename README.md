@@ -8,7 +8,7 @@ This is a fork of [coalsi/HomeMCPBridge](https://github.com/coalsi/HomeMCPBridge
 
 ## Status
 
-Groundwork is in progress. The app currently offers the 11 HomeKit tools inherited from upstream, now served from a tool registry with device addressing by id, room and home. Scenes, TVs, climate, automations, batch control, the safety gate and the event log are planned and not yet built.
+Groundwork is done, and generic characteristic access (`get_accessory`, `read_characteristic`, `write_characteristic`) is in place on top of the 11 tools inherited from upstream. Scenes, TVs, climate, automations, batch control, the safety gate and the event log are planned; their HomeKit-free logic is being built first and is not yet reachable through tools.
 
 ## Requirements
 
@@ -62,6 +62,9 @@ This table is generated from the app's tool registry by `scripts/update-tool-doc
 | `get_device_state` | Read | Get the current state of a HomeKit device (on/off, brightness, color, etc.). Address it by id, or by name with optional room and home. An ambiguous name returns the candidates. |
 | `control_device` | Secure | Control a HomeKit device. Address it by id, or by name with optional room and home. Actions: on, off, toggle, brightness (0-100), color ({hue, saturation}), lock, unlock, open, close. |
 | `list_homes` | Read | List all HomeKit homes configured on this Mac. |
+| `get_accessory` | Read | One accessory in full: every service and characteristic with its value read from the device, format, unit, range, step, valid values and whether it is readable, writable and notifying, plus manufacturer, model and firmware. Address it by id, or by name with optional room and home. Values that could not be read are the cached ones, marked cached. |
+| `read_characteristic` | Read | Read one or more characteristics fresh from the device, by catalogue name (such as Brightness) or UUID. If the device cannot be reached, the cached value is returned and marked cached. |
+| `write_characteristic` | Control | Write one characteristic after validating the value against the device's own format, range, step and valid values; returns the previous, requested and read-back values. Booleans accept true, 1 or "on"; enums accept their label. Locks, garage doors, doors and security systems are refused. |
 | `list_cameras` | Read | List all HomeKit cameras. |
 | `capture_snapshot` | Read | Capture a snapshot from a HomeKit camera. Returns base64-encoded JPEG image. |
 | `list_motion_sensors` | Read | List all motion sensors, occupancy sensors, and doorbells in HomeKit. |
@@ -72,7 +75,7 @@ This table is generated from the app's tool registry by `scripts/update-tool-doc
 
 Device tools take `id` (from `list_devices`), or `name` with optional `room` and `home`. A name that matches more than one device returns the candidates instead of picking one. A device with several controllable services lists them under `services` in `list_devices`, and one is chosen with the `service` argument.
 
-Controllable service types today: lightbulb, switch, outlet, fan, garage door and lock. Failed calls come back with `isError: true` and a JSON body containing `error` and `success: false`.
+`control_device` handles lightbulbs, switches, outlets, fans, garage doors and locks. `write_characteristic` reaches any other writable characteristic by name or UUID, validates the value against the device's own range, step and valid values, and refuses locks, garage doors, doors and security systems until the safety gate exists. Failed calls come back with `isError: true` and a JSON body containing `error` and `success: false`.
 
 ## MCPPost (event broadcasting)
 

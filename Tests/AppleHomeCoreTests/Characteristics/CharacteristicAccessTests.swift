@@ -95,6 +95,29 @@ final class CharacteristicAccessTests: XCTestCase {
         XCTAssertEqual(described["value"] as? Double, 12.5)
     }
 
+    func testDescribeFreshReadsFromTheDeviceAndMarksFailedReadsCached() async throws {
+        let (lamp, power, level) = lamp()
+        power.freshValue = false
+        level.error = Boom()
+        let described = await CharacteristicAccess.describeFresh(lamp)
+        XCTAssertEqual(described["values"] as? String, "fresh")
+        let services = try XCTUnwrap(described["services"] as? [[String: Any]])
+        let characteristics = try XCTUnwrap(services[1]["characteristics"] as? [[String: Any]])
+        XCTAssertEqual(characteristics[0]["value"] as? Bool, false)
+        XCTAssertNil(characteristics[0]["cached"])
+        XCTAssertEqual(characteristics[1]["value"] as? Int, 80)
+        XCTAssertEqual(characteristics[1]["cached"] as? Bool, true)
+        XCTAssertTrue(JSONSerialization.isValidJSONObject(described))
+    }
+
+    func testDescribeFreshOnUnreachableAccessoryUsesTheCache() async {
+        let (lamp, power, _) = lamp()
+        (lamp.accessory as? FakeAccessory)?.isReachable = false
+        power.freshValue = false
+        let described = await CharacteristicAccess.describeFresh(lamp)
+        XCTAssertEqual(described["values"] as? String, "cached")
+    }
+
     // MARK: Locate
 
     func testLocateByNameAliasShortAndFullUUID() throws {

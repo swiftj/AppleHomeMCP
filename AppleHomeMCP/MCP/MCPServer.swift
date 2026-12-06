@@ -18,6 +18,7 @@ class MCPServer {
         let registry = MCPToolRegistry()
         do {
             try registry.register(DeviceTools.all)
+            try registry.register(CharacteristicTools.all)
             try registry.register(CameraTools.all)
             try registry.register(EventTools.all)
         } catch {

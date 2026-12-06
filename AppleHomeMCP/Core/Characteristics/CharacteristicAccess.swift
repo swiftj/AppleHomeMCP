@@ -29,8 +29,29 @@ enum CharacteristicAccess {
 
     // MARK: - Describing
 
-    /// One accessory in full: every service and characteristic with its cached value and metadata.
-    static func describe(_ device: ResolvedDevice) -> [String: Any] {
+    /// One accessory in full, after reading every readable characteristic from the device
+    /// in parallel. A characteristic whose read failed or timed out keeps its cached value
+    /// and is marked `"cached": true`; an unreachable accessory is described from the cache.
+    static func describeFresh(_ device: ResolvedDevice) async -> [String: Any] {
+        guard device.accessory.isReachable else { return describe(device) }
+        let readable = device.accessory.services.flatMap(\.characteristics).filter(\.properties.readable)
+        let values = await withTaskGroup(of: (String, Any?)?.self) { group -> [String: Any?] in
+            for characteristic in readable {
+                group.addTask { @MainActor in
+                    guard let value = try? await fresh(characteristic) else { return nil }
+                    return (characteristic.id, value)
+                }
+            }
+            var values: [String: Any?] = [:]
+            for await case let (id, value)? in group { values[id] = value }
+            return values
+        }
+        return describe(device, fresh: values)
+    }
+
+    /// One accessory in full: every service and characteristic with its value and metadata.
+    /// Values are the cached ones unless `fresh` supplies values read just now, by characteristic id.
+    static func describe(_ device: ResolvedDevice, fresh: [String: Any?]? = nil) -> [String: Any] {
         let accessory = device.accessory
         var result: [String: Any] = [
             "id": accessory.id,
@@ -42,7 +63,7 @@ enum CharacteristicAccess {
             "manufacturer": accessory.manufacturer ?? NSNull(),
             "model": accessory.model ?? NSNull(),
             "firmware": accessory.firmwareVersion ?? NSNull(),
-            "values": "cached"
+            "values": fresh == nil ? "cached" : "fresh"
         ]
         result["services"] = accessory.services.map { service -> [String: Any] in
             [
@@ -52,24 +73,27 @@ enum CharacteristicAccess {
                 "uuid": HAPUUID.short(service.typeUUID) ?? service.typeUUID,
                 "deviceType": HAPCatalogue.deviceType(forServiceUUID: service.typeUUID),
                 "primary": service.isPrimary,
-                "characteristics": service.characteristics.map { describe(locate($0, in: service)) }
+                "characteristics": service.characteristics.map { describe(locate($0, in: service), fresh: fresh) }
             ]
         }
         return result
     }
 
-    private static func describe(_ located: LocatedCharacteristic) -> [String: Any] {
+    private static func describe(_ located: LocatedCharacteristic, fresh: [String: Any?]?) -> [String: Any] {
         let characteristic = located.characteristic
         let kind = located.kind
+        let freshValue = fresh?[characteristic.id]
+        let value = freshValue ?? characteristic.value
         var result: [String: Any] = [
             "name": located.name,
             "uuid": HAPUUID.short(characteristic.typeUUID) ?? characteristic.typeUUID,
-            "value": CharacteristicValue.json(characteristic.value, kind: kind),
+            "value": CharacteristicValue.json(value, kind: kind),
             "readable": characteristic.properties.readable,
             "writable": characteristic.properties.writable,
             "notifying": characteristic.properties.notifying
         ]
-        if let label = label(for: characteristic.value, entry: located.entry) { result["label"] = label }
+        if fresh != nil, freshValue == nil, characteristic.properties.readable { result["cached"] = true }
+        if let label = label(for: value, entry: located.entry) { result["label"] = label }
         if let format = characteristic.metadata?.format ?? located.entry?.format.rawValue { result["format"] = format }
         if let unit = characteristic.metadata?.units ?? located.entry?.unit?.rawValue { result["unit"] = unit }
         if let minimum = characteristic.metadata?.minimum { result["minimum"] = minimum }

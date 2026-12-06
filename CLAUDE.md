@@ -34,6 +34,8 @@ Tools are `MCPTool` values registered in `MCPServer.makeRegistry()` and defined 
 
 Device tools resolve their target with `DeviceSelector` and `DeviceResolver` (`Core/Addressing`) through the adapters in `HomeKit/HomeKitAdapters.swift`. Service and characteristic names, enum labels and write risk tiers come from `HAPCatalogue` (`Core/Catalogue`).
 
+Generic characteristic access (`get_accessory`, `read_characteristic`, `write_characteristic`) lives in `CharacteristicAccess` (`Core/Characteristics`): describe, locate, validate, read with cached fallback, write with read-back. It refuses Secure-tier writes; keep it that way until the safety gate (roadmap item 9) routes them. Later control tools should write through it rather than calling HomeKit directly.
+
 ## MCPPost
 
 Broadcasts motion, occupancy, doorbell and contact events to an HTTP endpoint configured in the MCPPost tab. Payload format is in the README.
