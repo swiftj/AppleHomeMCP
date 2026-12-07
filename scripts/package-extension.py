@@ -6,7 +6,9 @@ Usage: scripts/package-extension.py [--skip-build] [path/to/AppleHomeMCP.app]
 Steps: a signed Release build (unless --skip-build or an .app path is given), a
 copy of the app and extension/manifest.json into build/extension, the manifest's
 tool list filled in from the app's own tools/list, `mcpb pack`, and a check that
-the app inside the packed bundle still has a valid signature.
+the app inside the packed bundle still has a valid signature. The bundle's version
+is the app's major.minor plus the git commit count, so commit before packaging a
+change you want Claude Desktop to offer as an update.
 
 The app must be signed with a profile that carries the HomeKit entitlement, so
 the bundle only runs on Macs that profile covers. With a free Personal Team that
@@ -83,7 +85,10 @@ def main():
     manifest = json.load(open(os.path.join(ROOT, "extension", "manifest.json")))
     with open(os.path.join(app, "Contents", "Info.plist"), "rb") as handle:
         version = plistlib.load(handle).get("CFBundleShortVersionString", "1.0")
-    manifest["version"] = ".".join((version.split(".") + ["0", "0"])[:3])
+    # Claude Desktop offers an update only when the version is higher than the one
+    # installed, so the patch number is the commit count: every commit makes a new version.
+    commits = run(["git", "rev-list", "--count", "HEAD"], cwd=ROOT).strip()
+    manifest["version"] = ".".join((version.split(".") + ["0"])[:2] + [commits])
     manifest["tools"] = tools(os.path.join(staged, "Contents", "MacOS", "AppleHomeMCP"))
     if not manifest["tools"]:
         sys.exit("The app reported no tools.")
