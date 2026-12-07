@@ -124,6 +124,47 @@ Device tools take `id` (from `list_devices`), or `name` with optional `room` and
 
 `control_device` handles lightbulbs, switches, outlets, fans, locks, garage doors, doors and security systems. `write_characteristic` reaches any other writable characteristic by name or UUID. Failed calls come back with `isError: true` and a JSON body containing `error` and `success: false`.
 
+## Automations
+
+`create_automation` builds an automation that runs existing scenes. Make the scene first with `create_scene`.
+
+- **Triggers:** a time of day, sunrise or sunset with an offset, a device value (motion detected, a lock unlocking), or presence (someone arrives or leaves, the first person arrives, the last person leaves).
+- **Conditions:** `"night"`, `"day"`, a time window (`after` and/or `before`, each sunrise, sunset or HH:MM), device values that must hold (`devices`), or a window and device values together. Everything given must be true.
+- **Turn off after:** `end_after_seconds` undoes the automation's actions after that time.
+
+A light that comes on for three minutes when the doorbell sees motion after dark:
+
+```json
+{
+  "name": "Doorbell Motion Light",
+  "trigger": {"type": "characteristic", "name": "Doorbell", "characteristic": "MotionDetected", "value": true},
+  "scenes": ["Front Door Light On"],
+  "condition": "night",
+  "end_after_seconds": 180
+}
+```
+
+A scene that runs when the last person leaves, only if the front door is unlocked:
+
+```json
+{
+  "name": "Left Unlocked",
+  "trigger": {"type": "presence", "event": "last_leaves"},
+  "scenes": ["Lock Up"],
+  "condition": {"devices": [{"name": "Front Door", "characteristic": "LockCurrentState", "value": "unsecured"}]}
+}
+```
+
+`update_automation` changes an automation in place: name, trigger, days, condition, turn-off time and scenes. HomeKit refuses some in-place changes, in particular adding a sunrise or sunset condition to an automation that was saved without one. For those, pass `recreate: true`:
+
+1. A replacement is built with the result, switched off.
+2. The original is deleted. If either step fails, the replacement is removed and the original is left as it was.
+3. The replacement takes the original's name and enabled state. It has a new id.
+
+Recreating copies the automation's own actions (the ones the Home app attaches directly) into a new scene named after it. It refuses before changing anything when it cannot copy a part: existing conditions must be given again (HomeKit only returns them as text), as must a presence trigger, and actions that are not device values (media playback) cannot be copied.
+
+Limits set by HomeKit: automations converted to shortcuts show no actions, location (geofence) triggers cannot be created, and event automations need a home hub to run.
+
 ## Permissions
 
 The server adds no restrictions of its own: it can do whatever HomeKit lets an app do, including locking and unlocking doors, opening garage doors and arming or disarming alarms. What an assistant may do is decided in the MCP client, per tool. Each tool is annotated as read-only or not, so a client can allow the read-only ones wholesale and ask before the rest.
@@ -149,6 +190,9 @@ The Xcode project uses a folder-synchronized group, so a new `.swift` file under
 
 - **No devices found.** Check the devices exist in the Home app, that HomeKit permission was granted, and restart the app.
 - **Device not reachable.** Check that it is powered, on the network, and reachable in the Home app.
+- **"Request not handled."** HomeKit's own refusal, passed through as it is. Seen when adding a sunset-to-sunrise condition to an existing automation (use `update_automation` with `recreate: true`), and when a second copy of the server, started from a shell, tried to delete an automation the copy run by Claude Desktop then deleted without trouble.
+- **A new scene or automation is "not found" straight after it was made.** Another copy of the server made it; each copy learns of the change from HomeKit a few seconds later. Try again.
+- **A camera does not show as type `camera`.** HomeKit hides the camera stream from third-party apps, so a camera's `type` comes from its other services. `list_devices` with type `camera` still finds it, and it carries `camera: true`.
 - **MCP not connecting.** The client starts the app itself; the path in the MCP config must match the built copy. Restart the MCP client after changing its config. With a free Personal Team the signing profile expires after 7 days: rebuild when the server stops starting.
 
 ## License

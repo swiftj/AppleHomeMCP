@@ -524,6 +524,19 @@ Done after comparing with the HomeClaw project (omarshahine/HomeClaw).
 - Checked: unit tests (364), and dry runs on the real home: a presence automation with a night and lock-state condition, a recreate of "Entrance Front Door Unlocks" (five own actions into a scene), a trigger change. Nothing was changed there.
 - Not verified on a real home: creating a presence automation (it may need location access), a device-value condition, an in-place trigger change, and a recreate.
 
+### Compared with HomeClaw, 7 December 2026
+
+omarshahine/HomeClaw is the closest project: a Mac Catalyst app with a CLI, a Node MCP wrapper and a menu bar item. What it has that this fork does not, after the work above:
+
+- Mac App Store and TestFlight distribution. Ours is signed with a free Personal Team: one Mac, 7 days. Needs a paid developer account (a signing decision).
+- Webhooks that push events to an HTTP endpoint. Ours has `subscribe_events` and `get_pending_events`, which the client polls.
+- A device map with semantic types and aliases, and search.
+- Planning the replacement of a dead accessory across scenes and automations.
+- Removing an accessory, "Display As", bulk room assignment; the owning bridge and Matter node id per accessory.
+- A list of the only devices the assistant may see. Left out on purpose: no restrictions of our own.
+
+What this fork has that HomeClaw does not describe: camera snapshots, TV control, batch control, climate tools, security system actions, generic characteristic access, a SQLite event history with per-device history, and a change log.
+
 ### Hand tests saved for the end
 
 Nothing below has been run against a real device; John asked to do them together once all code is written.
