@@ -8,7 +8,7 @@ This is a fork of [coalsi/HomeMCPBridge](https://github.com/coalsi/HomeMCPBridge
 
 ## Status
 
-Working today: device listing, state and control for every common HomeKit device type (lights, switches, outlets, locks, garage doors, doors, windows and blinds, fans, security systems, valves, speakers, sensors, battery), generic characteristic access (`get_accessory`, `read_characteristic`, `write_characteristic`), scenes (list, inspect, run, create, edit, delete), automations (list, inspect, enable and disable, create, delete), televisions, climate, batch control and batch state, cameras, housekeeping (renaming and moving devices; rooms, zones and service groups), an event history of every change in the home (recorded while the app runs), and a change log. It can be packaged as a Claude Desktop extension (see below).
+Working today: device listing, state and control for every common HomeKit device type (lights, switches, outlets, locks, garage doors, doors, windows and blinds, fans, security systems, valves, speakers, sensors, battery), generic characteristic access (`get_accessory`, `read_characteristic`, `write_characteristic`), scenes (list, inspect, run, create, edit, delete), automations (list, inspect, enable and disable, create, edit, delete), televisions, climate, batch control and batch state, cameras, housekeeping (renaming and moving devices; rooms, zones and service groups), an event history of every change in the home (recorded while the app runs), and a change log. It can be packaged as a Claude Desktop extension (see below).
 
 ## Requirements
 
@@ -41,7 +41,7 @@ Unit tests for the HomeKit-free core run with `swift test`. After a signed build
 scripts/package-extension.py
 ```
 
-It needs Node (for `npx @anthropic-ai/mcpb`) and the signing setup from "Building". Install the bundle by double-clicking it, or in Claude Desktop under Settings, Extensions, Advanced settings, Install Extension. Tool permissions for the 46 tools are then set per tool in the extension's settings.
+It needs Node (for `npx @anthropic-ai/mcpb`) and the signing setup from "Building". Install the bundle by double-clicking it, or in Claude Desktop under Settings, Extensions, Advanced settings, Install Extension. Tool permissions for the 47 tools are then set per tool in the extension's settings.
 
 - Launch the app once from Finder or Xcode before the first use, so macOS can show the HomeKit permission prompt.
 - The bundle contains the signed app, so it runs only on Macs its provisioning profile covers. With a free Personal Team that is the Mac it was built on, for the 7 days the profile lasts; after that, run the script again and reinstall.
@@ -88,7 +88,8 @@ This table is generated from the app's tool registry by `scripts/update-tool-doc
 | `list_automations` | Read | Every automation in each home: id, name, enabled, a one-line description of what starts it, the scenes it runs and when it last fired. |
 | `get_automation` | Read | One automation in full: its trigger events (device values, times, sunrise or sunset, people arriving or leaving), end events, conditions, days, and each scene it runs with that scene's actions. Automations converted to shortcuts in the Home app show no actions. |
 | `set_automation_enabled` | Configure | Enable or disable an automation, and report its state before and after. |
-| `create_automation` | Configure | Create an automation that runs one or more existing scenes at a time of day, at sunrise or sunset (with an offset), or when a device value changes to a given value. Everything is validated before anything is created. With dry_run, returns what would be created. Automations triggered by people arriving or leaving cannot be created here. |
+| `create_automation` | Configure | Create an automation that runs one or more existing scenes at a time of day, at sunrise or sunset (with an offset), or when a device value changes to a given value. Everything is validated before anything is created. With dry_run, returns what would be created. Optional: a 'condition' limiting when it runs (night, day, or a time window) and 'end_after_seconds' to undo its actions after a time. Automations triggered by people arriving or leaving cannot be created here. |
+| `update_automation` | Configure | Change an existing automation without recreating it: rename it, set or remove the time after which its actions are undone (the Home app's "Turn off after"), change the days it runs, set or remove its time condition, and add or remove scenes. Fields not given are left alone, and the trigger is never changed. Setting a condition replaces every condition the automation had. With dry_run, returns what would change. |
 | `delete_automation` | Configure | Delete an automation. The scenes it ran are kept, except one the automation owned itself. |
 | `rename_device` | Configure | Rename an accessory together with its services that carry the same name (the Home app shows the service name), or one service alone when 'service' is given. Returns the old and new names. Siri and anything that refers to the device by name follow the new name; ids do not change. |
 | `move_device` | Configure | Move an accessory to another room of its home. Returns the old and new rooms. 'default' as the room means the home's default room. |

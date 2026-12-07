@@ -476,7 +476,7 @@ Recorded on 6 December 2026 while doing step 0. They correct or sharpen the sect
 - Read against the real home: 13 automations listed, with enabled state, trigger text and scenes. Characteristic events decode by name and label ("When Front Door LockCurrentState becomes unsecured"); presence events read as text ("the last person leaves home"); a duration end event shows its seconds.
 - Gap, as the roadmap predicted: 8 of the 13 come back from HomeKit with no trigger events, and several with a trigger-owned scene of 0 actions. These are reported as "No trigger events reported by HomeKit" and, where there are no actions at all, with a note that the automation may be a shortcut. Not compared with the Home app's Automation tab yet.
 - `create_automation` makes an `HMEventTrigger` with one event (time of day, sunrise or sunset with an offset of up to 720 minutes, or a notifying characteristic reaching a value), optional weekdays, and one or more existing scenes. Everything is validated first; if a scene cannot be attached the new trigger is removed again; if it cannot be enabled (no home hub) the result says so. Dry runs of all three shapes were checked on the real home. Nothing was created, enabled, disabled or deleted there.
-- Not built: presence and location triggers, conditions (predicates), end events, automations with their own actions instead of scenes, and editing an existing automation (delete and create again).
+- Not built: presence and location triggers, device-value conditions, automations with their own actions instead of scenes, and changing an existing automation's trigger (delete and create again). Time conditions, turn-off times and editing were added on 7 December; see "Automation editing".
 - The roadmap's "safety gate at creation time" is not built, by the no-restrictions decision. Changes are in the change log.
 
 ### Housekeeping (item 8), 6 December 2026
@@ -501,6 +501,14 @@ Recorded on 6 December 2026 while doing step 0. They correct or sharpen the sect
 - Finding: renaming an accessory leaves its services with the old name, and the Home app shows the service name. `rename_device` now renames the services that carry the accessory's old name along with it (`servicesRenamed` in the result); a service named on its own is still renamed alone.
 - Finding: an automation whose trigger device has been removed comes back with no events and can never fire, while a shortcut automation keeps its events and shows no actions ("When The Last Person Leaves Home"). So "no events, plain actions" means dead; "no events, no actions" is still ambiguous.
 
+### Automation editing, 7 December 2026
+
+- `update_automation` changes an existing automation in place: rename, the time after which its actions are undone (`end_after_seconds`, the Home app's "Turn off after"), the days it runs, a time condition, and scenes added or removed. The trigger is never changed. 47 tools in all.
+- `create_automation` takes the same `condition` and `end_after_seconds`. A condition is "night", "day", or a window with `after` and/or `before`, each sunrise, sunset or HH:MM; a window whose start is later than its end runs past midnight (built as "after start or before end", otherwise "after start and before end"; sunrise counts as 06:00 and sunset as 18:00 for that decision only).
+- Setting a condition replaces every condition the automation had, because HomeKit hands existing conditions back only as a predicate. The old text is returned and logged.
+- Checked: unit tests and dry runs on the real home (the doorbell automation: rename, 120 s to 180 s, night only). Nothing was changed there by these checks.
+- Not verified: that HomeKit undoes a regular scene at the end of the time, the way it does for actions the Home app attaches to the automation itself; and that the night condition behaves as the Home app's "At night".
+
 ### Hand tests saved for the end
 
 Nothing below has been run against a real device; John asked to do them together once all code is written.
@@ -516,6 +524,7 @@ Nothing below has been run against a real device; John asked to do them together
 - Automations: compare `list_automations` with the Home app's Automation tab; disable and re-enable one with `set_automation_enabled`; create a time automation a few minutes ahead and see it fire and run its scene; create a characteristic one (a sensor or the lock) and trigger it; delete both with `delete_automation`.
 - Housekeeping: rename a device and one service with `rename_device` and rename them back; move a device to another room and back with `move_device`; create, rename and delete a test room with `manage_room`, including deleting it while it holds one device; create a test zone, add and remove a room, delete it with `manage_zone`; the same for a group with `manage_group`. Each should show in the Home app and in `get_change_log`.
 - Extension: run `scripts/package-extension.py`, install `dist/AppleHomeMCP.mcpb` in Claude Desktop (Settings, Extensions), check that the 46 tools appear, that `list_devices` and a fresh `get_device_state` work from a chat, and that the per-tool permissions behave as wanted.
+- Automation editing: with `update_automation`, change a turn-off time and see the light go off after it; set `condition` to night and see it not fire by day; create an automation with `end_after_seconds` that runs a scene and see whether the scene is undone at the end.
 - No stray window in Mission Control or Cmd-Tab while a client has the server running; reads still work after sleep and screen lock.
 - First launch from Finder still shows the HomeKit permission prompt.
 

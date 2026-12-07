@@ -5,7 +5,7 @@ import HomeKit
 /// these tools find the automation, translate errors and record changes.
 enum AutomationTools {
     static var all: [MCPTool] {
-        [listAutomations, getAutomation, setAutomationEnabled, createAutomation, deleteAutomation]
+        [listAutomations, getAutomation, setAutomationEnabled, createAutomation, updateAutomation, deleteAutomation]
     }
 
     private static let automationProperties: [String: Any] = [
@@ -31,6 +31,15 @@ enum AutomationTools {
             "value": ["description": "For characteristic: the value that starts the automation; enum labels such as 'unsecured' are accepted"]
         ],
         "required": ["type"]
+    ]
+
+    private static let conditionSchema: [String: Any] = [
+        "description": "When it may run: \"night\" (sunset to sunrise), \"day\" (sunrise to sunset), or an object with 'after' and/or 'before', each sunrise, sunset or 24-hour HH:MM. A window whose start is later than its end, such as 22:00 to 06:00, runs past midnight."
+    ]
+
+    private static let endAfterSchema: [String: Any] = [
+        "type": "number",
+        "description": "Undo the automation's actions this many seconds after it starts, like the Home app's \"Turn off after\" (180 for 3 minutes)"
     ]
 
     @MainActor
@@ -84,7 +93,7 @@ enum AutomationTools {
 
     static let createAutomation = MCPTool(
         name: "create_automation",
-        description: "Create an automation that runs one or more existing scenes at a time of day, at sunrise or sunset (with an offset), or when a device value changes to a given value. Everything is validated before anything is created. With dry_run, returns what would be created. Automations triggered by people arriving or leaving cannot be created here.",
+        description: "Create an automation that runs one or more existing scenes at a time of day, at sunrise or sunset (with an offset), or when a device value changes to a given value. Everything is validated before anything is created. With dry_run, returns what would be created. Optional: a 'condition' limiting when it runs (night, day, or a time window) and 'end_after_seconds' to undo its actions after a time. Automations triggered by people arriving or leaving cannot be created here.",
         inputSchema: [
             "type": "object",
             "properties": [
@@ -93,6 +102,8 @@ enum AutomationTools {
                 "trigger": triggerSchema,
                 "scenes": ["type": "array", "items": ["type": "string"], "description": "Scenes to run, by id or name (see list_scenes)"],
                 "enabled": ["type": "boolean", "description": "Whether it starts enabled. Default true"],
+                "condition": conditionSchema,
+                "end_after_seconds": endAfterSchema,
                 "dry_run": ["type": "boolean", "description": "Validate and return the plan without creating anything"]
             ],
             "required": ["name", "trigger", "scenes"]
@@ -107,6 +118,36 @@ enum AutomationTools {
             try await AutomationAccess.create(arguments, in: homes, dryRun: false)
         }
         log("  -> Created automation '\(result["name"] as? String ?? "")'")
+        return result
+    }
+
+    static let updateAutomation = MCPTool(
+        name: "update_automation",
+        description: "Change an existing automation without recreating it: rename it, set or remove the time after which its actions are undone (the Home app's \"Turn off after\"), change the days it runs, set or remove its time condition, and add or remove scenes. Fields not given are left alone, and the trigger is never changed. Setting a condition replaces every condition the automation had. With dry_run, returns what would change.",
+        inputSchema: [
+            "type": "object",
+            "properties": automationProperties.merging([
+                "new_name": ["type": "string", "description": "A new name for the automation"],
+                "end_after_seconds": ["type": "number", "description": "Undo the automation's actions this many seconds after it starts (180 for 3 minutes); 0 to remove"],
+                "days": ["type": "array", "items": ["type": "string"], "description": "Days it may run on: mon, tue, wed, thu, fri, sat, sun. An empty list means every day"],
+                "condition": ["description": "\"night\", \"day\", an object with 'after' and/or 'before' (sunrise, sunset or HH:MM), or \"none\" to remove every condition"],
+                "add_scenes": ["type": "array", "items": ["type": "string"], "description": "Scenes to also run, by id or name"],
+                "remove_scenes": ["type": "array", "items": ["type": "string"], "description": "Scenes to stop running, by id or name"],
+                "dry_run": ["type": "boolean", "description": "Validate and return what would change without changing anything"]
+            ]) { current, _ in current },
+            "required": [String]()
+        ],
+        riskTier: .configure,
+        timeout: 60
+    ) { arguments in
+        if arguments["dry_run"] as? Bool == true {
+            return try await ToolSupport.perform { try await AutomationAccess.update(arguments, in: homes, dryRun: true) }
+        }
+        let detail = await MainActor.run { (try? AutomationAccess.planChanges(arguments, in: homes))?.joined(separator: "; ") }
+        let result = try await ToolSupport.logged(tool: "update_automation", subject: subject(arguments), detail: detail) {
+            try await AutomationAccess.update(arguments, in: homes, dryRun: false)
+        }
+        log("  -> Updated automation '\(result["name"] as? String ?? "")': \(detail ?? "")")
         return result
     }
 

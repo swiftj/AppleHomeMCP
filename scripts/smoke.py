@@ -16,7 +16,7 @@ EXPECTED_TOOLS = {
     "control_devices", "get_devices_state",
     "get_climate_state", "set_climate",
     "list_scenes", "get_scene", "run_scene", "create_scene", "update_scene", "delete_scene",
-    "list_automations", "get_automation", "set_automation_enabled", "create_automation", "delete_automation",
+    "list_automations", "get_automation", "set_automation_enabled", "create_automation", "update_automation", "delete_automation",
     "rename_device", "move_device", "manage_room", "list_zones", "manage_zone", "list_groups", "manage_group",
     "list_tvs", "get_tv_state", "set_tv_power", "set_tv_input", "send_tv_key", "set_tv_volume",
     "list_cameras", "capture_snapshot",

@@ -67,6 +67,54 @@ enum AutomationTriggerSpec {
     case characteristic(CharacteristicModel, value: Any)
 }
 
+/// One end of a time-of-day condition.
+enum AutomationTimePoint: Equatable {
+    case sun(SunEvent)
+    case time(hour: Int, minute: Int)
+
+    var text: String {
+        switch self {
+        case .sun(let sun): return sun.rawValue
+        case .time(let hour, let minute): return String(format: "%02d:%02d", hour, minute)
+        }
+    }
+
+    /// Minutes into the day, taking sunrise as 06:00 and sunset as 18:00. Only used to
+    /// tell whether a window runs past midnight.
+    var approximateMinutes: Int {
+        switch self {
+        case .sun(.sunrise): return 360
+        case .sun(.sunset): return 1080
+        case .time(let hour, let minute): return hour * 60 + minute
+        }
+    }
+}
+
+/// When an automation is allowed to run: after a point, before a point, or between two.
+/// A window whose start is later in the day than its end (sunset to sunrise, 22:00 to
+/// 06:00) runs past midnight.
+struct AutomationCondition: Equatable {
+    let after: AutomationTimePoint?
+    let before: AutomationTimePoint?
+
+    static let night = AutomationCondition(after: .sun(.sunset), before: .sun(.sunrise))
+    static let day = AutomationCondition(after: .sun(.sunrise), before: .sun(.sunset))
+
+    var wrapsMidnight: Bool {
+        guard let after, let before else { return false }
+        return after.approximateMinutes > before.approximateMinutes
+    }
+
+    var text: String {
+        switch (after, before) {
+        case (let after?, let before?): return "only between \(after.text) and \(before.text)"
+        case (let after?, nil): return "only after \(after.text)"
+        case (nil, let before?): return "only before \(before.text)"
+        case (nil, nil): return "always"
+        }
+    }
+}
+
 /// A validated request to create an automation.
 struct AutomationSpec {
     let name: String
@@ -75,6 +123,10 @@ struct AutomationSpec {
     let weekdays: [Int]
     let scenes: [SceneModel]
     let enabled: Bool
+    /// When it may run; nil means always.
+    var condition: AutomationCondition?
+    /// Seconds after it starts at which HomeKit undoes its actions; nil means never.
+    var endAfterSeconds: Double?
 }
 
 /// An `HMHome` with its automations and the operations that change them.
@@ -85,6 +137,18 @@ protocol AutomationHomeModel: SceneHomeModel {
     func setEnabled(_ enabled: Bool, for automation: AutomationModel) async throws
     /// `HMHome.addTrigger(_:)`, `HMTrigger.addActionSet(_:)` for each scene, then `enable` when asked.
     func createAutomation(_ spec: AutomationSpec) async throws -> AutomationModel
+    /// `HMTrigger.updateName(_:)`.
+    func rename(_ automation: AutomationModel, to name: String) async throws
+    /// `HMEventTrigger.updateEndEvents(_:)`: replaces the duration end event ("turn off
+    /// after") with one of `seconds`, or removes it when nil. Other end events are kept.
+    func setEndDuration(_ seconds: Double?, for automation: AutomationModel) async throws
+    /// `HMEventTrigger.updateRecurrences(_:)`. Empty means every day.
+    func setWeekdays(_ weekdays: [Int], for automation: AutomationModel) async throws
+    /// `HMEventTrigger.updatePredicate(_:)`: replaces every condition, or removes them when nil.
+    func setCondition(_ condition: AutomationCondition?, for automation: AutomationModel) async throws
+    /// `HMTrigger.addActionSet(_:)` and `removeActionSet(_:)`.
+    func addScene(_ scene: SceneModel, to automation: AutomationModel) async throws
+    func removeScene(_ scene: SceneModel, from automation: AutomationModel) async throws
     /// `HMHome.removeTrigger(_:)`.
     func deleteAutomation(_ automation: AutomationModel) async throws
 }

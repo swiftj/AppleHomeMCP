@@ -137,8 +137,9 @@ extension HKHome: AutomationHomeModel {
             return set
         }
         let recurrences = spec.weekdays.isEmpty ? nil : spec.weekdays.map { DateComponents(weekday: $0) }
-        let trigger = HMEventTrigger(name: spec.name, events: [try hmEvent(spec.trigger)], end: nil,
-                                     recurrences: recurrences, predicate: nil)
+        let trigger = HMEventTrigger(name: spec.name, events: [try hmEvent(spec.trigger)],
+                                     end: spec.endAfterSeconds.map { [HMDurationEvent(duration: $0)] },
+                                     recurrences: recurrences, predicate: spec.condition.map(Self.predicate))
         try await home.addTrigger(trigger)
         do {
             for set in sets { try await trigger.addActionSet(set) }
@@ -156,6 +157,87 @@ extension HKHome: AutomationHomeModel {
             }
         }
         return HKAutomation(trigger: trigger)
+    }
+
+    private static func sunEvent(_ sun: SunEvent) -> HMSignificantTimeEvent {
+        HMSignificantTimeEvent(significantEvent: sun == .sunrise ? .sunrise : .sunset, offset: nil)
+    }
+
+    private static func after(_ point: AutomationTimePoint) -> NSPredicate {
+        switch point {
+        case .sun(let sun): return HMEventTrigger.predicateForEvaluatingTriggerOccurring(afterSignificantEvent: sunEvent(sun))
+        case .time(let hour, let minute): return HMEventTrigger.predicateForEvaluatingTrigger(occurringAfter: DateComponents(hour: hour, minute: minute))
+        }
+    }
+
+    private static func before(_ point: AutomationTimePoint) -> NSPredicate {
+        switch point {
+        case .sun(let sun): return HMEventTrigger.predicateForEvaluatingTriggerOccurring(beforeSignificantEvent: sunEvent(sun))
+        case .time(let hour, let minute): return HMEventTrigger.predicateForEvaluatingTrigger(occurringBefore: DateComponents(hour: hour, minute: minute))
+        }
+    }
+
+    /// A window that runs past midnight is "after its start or before its end"; any
+    /// other window is "after its start and before its end".
+    static func predicate(_ condition: AutomationCondition) -> NSPredicate {
+        switch (condition.after, condition.before) {
+        case (let start?, let end?):
+            let parts = [after(start), before(end)]
+            return condition.wrapsMidnight ? NSCompoundPredicate(orPredicateWithSubpredicates: parts)
+                                           : NSCompoundPredicate(andPredicateWithSubpredicates: parts)
+        case (let start?, nil): return after(start)
+        case (nil, let end?): return before(end)
+        case (nil, nil): return NSPredicate(value: true)
+        }
+    }
+
+    private func eventTrigger(_ automation: AutomationModel) throws -> HMEventTrigger {
+        guard let trigger = try hmTrigger(automation) as? HMEventTrigger else {
+            throw AutomationAdapterError(message: "Automation '\(automation.name)' is not an event automation")
+        }
+        return trigger
+    }
+
+    private func actionSet(_ scene: SceneModel) throws -> HMActionSet {
+        guard let set = home.actionSets.first(where: { $0.uniqueIdentifier.uuidString == scene.id }) else {
+            throw AutomationAdapterError(message: "Scene '\(scene.name)' is no longer in the home")
+        }
+        return set
+    }
+
+    @MainActor
+    func rename(_ automation: AutomationModel, to name: String) async throws {
+        try await hmTrigger(automation).updateName(name)
+    }
+
+    @MainActor
+    func setEndDuration(_ seconds: Double?, for automation: AutomationModel) async throws {
+        let trigger = try eventTrigger(automation)
+        var endEvents = trigger.endEvents.filter { !($0 is HMDurationEvent) }
+        if let seconds { endEvents.append(HMDurationEvent(duration: seconds)) }
+        try await trigger.updateEndEvents(endEvents)
+    }
+
+    @MainActor
+    func setWeekdays(_ weekdays: [Int], for automation: AutomationModel) async throws {
+        try await eventTrigger(automation).updateRecurrences(weekdays.isEmpty ? nil : weekdays.map { DateComponents(weekday: $0) })
+    }
+
+    @MainActor
+    func setCondition(_ condition: AutomationCondition?, for automation: AutomationModel) async throws {
+        try await eventTrigger(automation).updatePredicate(condition.map(Self.predicate))
+    }
+
+    @MainActor
+    func addScene(_ scene: SceneModel, to automation: AutomationModel) async throws {
+        try await hmTrigger(automation).addActionSet(try actionSet(scene))
+    }
+
+    @MainActor
+    func removeScene(_ scene: SceneModel, from automation: AutomationModel) async throws {
+        let trigger = try hmTrigger(automation)
+        guard let set = trigger.actionSets.first(where: { $0.uniqueIdentifier.uuidString == scene.id }) else { return }
+        try await trigger.removeActionSet(set)
     }
 
     @MainActor

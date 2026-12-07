@@ -43,6 +43,47 @@ final class FakeAutomationHome: AutomationHomeModel {
         }
     }
 
+    private func change(_ automation: AutomationModel, _ body: (inout FakeAutomation) -> Void) throws {
+        if refuses { throw Refused() }
+        automations = automations.map { item in
+            guard item.id == automation.id, var fake = item as? FakeAutomation else { return item }
+            body(&fake)
+            return fake
+        }
+    }
+
+    private func changeEvent(_ automation: AutomationModel,
+                             _ body: (inout [AutomationEvent], inout String?, inout [Int]) -> Void) throws {
+        try change(automation) { fake in
+            guard case .event(let events, var endEvents, var conditions, var weekdays, let once) = fake.kind else { return }
+            body(&endEvents, &conditions, &weekdays)
+            fake.kind = .event(events: events, endEvents: endEvents, conditions: conditions, weekdays: weekdays, once: once)
+        }
+    }
+
+    func rename(_ automation: AutomationModel, to name: String) async throws { try change(automation) { $0.name = name } }
+
+    func setEndDuration(_ seconds: Double?, for automation: AutomationModel) async throws {
+        try changeEvent(automation) { endEvents, _, _ in
+            endEvents = endEvents.filter { if case .duration = $0 { return false } else { return true } }
+            if let seconds { endEvents.append(.duration(seconds: seconds)) }
+        }
+    }
+
+    func setWeekdays(_ weekdays: [Int], for automation: AutomationModel) async throws {
+        try changeEvent(automation) { _, _, days in days = weekdays }
+    }
+
+    func setCondition(_ condition: AutomationCondition?, for automation: AutomationModel) async throws {
+        try changeEvent(automation) { _, conditions, _ in conditions = condition?.text }
+    }
+
+    func addScene(_ scene: SceneModel, to automation: AutomationModel) async throws { try change(automation) { $0.scenes.append(scene) } }
+
+    func removeScene(_ scene: SceneModel, from automation: AutomationModel) async throws {
+        try change(automation) { fake in fake.scenes.removeAll { $0.id == scene.id } }
+    }
+
     func createAutomation(_ spec: AutomationSpec) async throws -> AutomationModel {
         if refuses { throw Refused() }
         created.append(spec)
@@ -168,6 +209,98 @@ final class AutomationAccessTests: XCTestCase {
             _ = try await AutomationAccess.setEnabled(true, for: try AutomationAccess.find(["name": "Wake"], in: [h]))
             XCTFail("expected an error")
         } catch { XCTAssertTrue(error is FakeAutomationHome.Refused) }
+    }
+
+    // MARK: - Updating
+
+    func testUpdate() async throws {
+        let h = home()
+        h.automations = [
+            FakeAutomation(name: "Porch", kind: .event(events: [.time(hour: 7, minute: 0)], endEvents: [.duration(seconds: 120)],
+                                                       conditions: nil, weekdays: [1, 2, 3, 4, 5, 6, 7], once: false),
+                           scenes: [h.scenes[0]]),
+            FakeAutomation(name: "Other", kind: .timer(fireDate: Date(), recurrence: nil))
+        ]
+        let arguments: [String: Any] = ["name": "Porch", "new_name": "Porch Light", "end_after_seconds": 180, "days": ["sat", "sun"],
+                                        "condition": "night", "add_scenes": ["Morning", "Evening"], "remove_scenes": ["Evening"]]
+        let expected = ["rename 'Porch' -> 'Porch Light'", "end after 120s -> 180s", "days every day -> sun,sat",
+                        "conditions none -> only between sunset and sunrise", "add scenes: Morning", "remove scenes: Evening"]
+        let dry = try await AutomationAccess.update(arguments, in: [h], dryRun: true)
+        XCTAssertEqual(dry["changes"] as? [String], expected)
+        XCTAssertEqual(try AutomationAccess.planChanges(arguments, in: [h]), expected)
+        XCTAssertEqual(dry["previousEndAfterSeconds"] as? Double, 120)
+        XCTAssertEqual(h.automations[0].name, "Porch")
+
+        let done = try await AutomationAccess.update(arguments, in: [h], dryRun: false)
+        XCTAssertEqual(done["success"] as? Bool, true)
+        XCTAssertEqual(done["scenes"] as? [String], ["Morning"])
+        let now = h.automations[0]
+        XCTAssertEqual(now.name, "Porch Light")
+        XCTAssertEqual(AutomationAccess.endDuration(now), 180)
+        guard case .event(_, _, let conditions, let weekdays, _) = now.kind else { return XCTFail("expected an event automation") }
+        XCTAssertEqual(conditions, "only between sunset and sunrise")
+        XCTAssertEqual(weekdays, [1, 7])
+
+        let same = try await AutomationAccess.update(["name": "Porch Light", "end_after_seconds": 180, "days": ["sun", "sat"]], in: [h], dryRun: false)
+        XCTAssertEqual(same["changed"] as? Bool, false)
+        let cleared = try await AutomationAccess.update(["name": "Porch Light", "end_after_seconds": 0, "condition": "none", "days": [String]()],
+                                                        in: [h], dryRun: false)
+        XCTAssertEqual(cleared["changes"] as? [String], ["end after 180s -> none", "days sun,sat -> every day",
+                                                         "conditions only between sunset and sunrise -> none"])
+        XCTAssertNil(AutomationAccess.endDuration(h.automations[0]))
+
+        let cases: [([String: Any], String)] = [
+            (["name": "Porch Light"], "nothing to change"),
+            (["name": "Porch Light", "end_after_seconds": "soon"], "number of seconds"),
+            (["name": "Porch Light", "end_after_seconds": -5], "number of seconds"),
+            (["name": "Other", "end_after_seconds": 60], "timer"),
+            (["name": "Other", "condition": "night"], "timer"),
+            (["name": "Porch Light", "new_name": "other"], "already exists"),
+            (["name": "Porch Light", "condition": "sometimes"], "expected night, day"),
+            (["name": "Porch Light", "condition": ["after": "25:00"]], "HH:MM"),
+            (["name": "Porch Light", "condition": ["after": "sunset", "before": "sunset"]], "the same"),
+            (["name": "Porch Light", "add_scenes": ["Nope"]], "Scene not found"),
+            (["name": "Porch Light", "remove_scenes": ["Evening"]], "Scene not found")
+        ]
+        for (arguments, expected) in cases {
+            do {
+                _ = try await AutomationAccess.update(arguments, in: [h], dryRun: false)
+                XCTFail("expected an error containing '\(expected)'")
+            } catch let error as AutomationError {
+                XCTAssertTrue(error.message.localizedCaseInsensitiveContains(expected), "\(error.message) vs \(expected)")
+            } catch { XCTFail("\(error)") }
+        }
+    }
+
+    func testConditions() throws {
+        XCTAssertEqual(try AutomationAccess.condition([:]), .absent)
+        XCTAssertEqual(try AutomationAccess.condition(["condition": "None"]), .remove)
+        XCTAssertEqual(try AutomationAccess.condition(["condition": " Night "]), .set(.night))
+        XCTAssertTrue(AutomationCondition.night.wrapsMidnight)
+        XCTAssertFalse(AutomationCondition.day.wrapsMidnight)
+        guard case .set(let late) = try AutomationAccess.condition(["condition": ["after": "22:30", "before": "06:00"]]) else { return XCTFail("expected a condition") }
+        XCTAssertTrue(late.wrapsMidnight)
+        XCTAssertEqual(late.text, "only between 22:30 and 06:00")
+        guard case .set(let evening) = try AutomationAccess.condition(["condition": ["after": "sunset", "before": "23:00"]]) else { return XCTFail("expected a condition") }
+        XCTAssertFalse(evening.wrapsMidnight)
+        guard case .set(let open) = try AutomationAccess.condition(["condition": ["after": "sunset"]]) else { return XCTFail("expected a condition") }
+        XCTAssertEqual(open.text, "only after sunset")
+        XCTAssertFalse(open.wrapsMidnight)
+    }
+
+    func testCreateWithConditionAndEnd() async throws {
+        let h = home()
+        let arguments: [String: Any] = ["name": "Porch", "scenes": ["Evening"], "condition": "night", "end_after_seconds": 180,
+                                        "trigger": ["type": "characteristic", "name": "Front Door", "characteristic": "LockCurrentState", "value": 0]]
+        let dry = try await AutomationAccess.create(arguments, in: [h], dryRun: true)
+        XCTAssertEqual(dry["condition"] as? String, "only between sunset and sunrise")
+        XCTAssertEqual(dry["endAfterSeconds"] as? Double, 180)
+        _ = try await AutomationAccess.create(arguments, in: [h], dryRun: false)
+        XCTAssertEqual(h.created.last?.condition, .night)
+        XCTAssertEqual(h.created.last?.endAfterSeconds, 180)
+        _ = try await AutomationAccess.create(["name": "Plain", "scenes": ["Evening"], "trigger": ["type": "sunset"], "end_after_seconds": 0], in: [h], dryRun: false)
+        XCTAssertNil(h.created.last?.condition)
+        XCTAssertNil(h.created.last?.endAfterSeconds)
     }
 
     // MARK: - Creating

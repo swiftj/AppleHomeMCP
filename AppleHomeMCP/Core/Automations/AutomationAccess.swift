@@ -261,6 +261,71 @@ enum AutomationAccess {
         }
     }
 
+    private static func scenes(_ wanted: [String], among available: [SceneModel]) throws -> [SceneModel] {
+        try wanted.map { query -> SceneModel in
+            let matches = available.filter { same($0.id, query) || same($0.name, query) }
+            guard let scene = matches.first, matches.count == 1 else {
+                if matches.count > 1 { throw AutomationError.invalid(field: "scenes", reason: "\(matches.count) scenes are named '\(query)'; use the id") }
+                throw AutomationError.sceneNotFound(query: query, available: available.map(\.name))
+            }
+            return scene
+        }
+    }
+
+    /// `end_after_seconds`: nil when absent; 0 means none.
+    private static func endSeconds(_ arguments: [String: Any]) throws -> Double? {
+        guard let raw = arguments["end_after_seconds"], !(raw is NSNull) else { return nil }
+        guard let number = raw as? NSNumber, !MCPJSON.isBoolean(number), number.doubleValue.isFinite, number.doubleValue >= 0 else {
+            throw AutomationError.invalid(field: "end_after_seconds", reason: "expected a number of seconds, or 0 for none")
+        }
+        return number.doubleValue
+    }
+
+    enum ConditionArgument: Equatable {
+        case absent, remove
+        case set(AutomationCondition)
+    }
+
+    private static func timePoint(_ raw: Any?, field: String) throws -> AutomationTimePoint? {
+        guard let raw, !(raw is NSNull) else { return nil }
+        let reason = "expected sunrise, sunset or 24-hour HH:MM"
+        guard let text = (raw as? String)?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() else {
+            throw AutomationError.invalid(field: field, reason: reason)
+        }
+        if let sun = SunEvent(rawValue: text) { return .sun(sun) }
+        let parts = text.split(separator: ":").map { Int($0) }
+        guard parts.count == 2, let hour = parts[0], let minute = parts[1], (0...23).contains(hour), (0...59).contains(minute) else {
+            throw AutomationError.invalid(field: field, reason: reason)
+        }
+        return .time(hour: hour, minute: minute)
+    }
+
+    /// `condition`: "night", "day", "none", or an object with `after` and/or `before`,
+    /// each sunrise, sunset or HH:MM.
+    static func condition(_ arguments: [String: Any]) throws -> ConditionArgument {
+        guard let raw = arguments["condition"], !(raw is NSNull) else { return .absent }
+        if let text = raw as? String {
+            switch text.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
+            case "night": return .set(.night)
+            case "day": return .set(.day)
+            case "none", "always": return .remove
+            default: break
+            }
+        }
+        guard let object = raw as? [String: Any] else {
+            throw AutomationError.invalid(field: "condition", reason: "expected night, day, none, or an object with 'after' and/or 'before' (sunrise, sunset or HH:MM)")
+        }
+        let condition = AutomationCondition(after: try timePoint(object["after"], field: "condition.after"),
+                                            before: try timePoint(object["before"], field: "condition.before"))
+        guard condition.after != nil || condition.before != nil else {
+            throw AutomationError.invalid(field: "condition", reason: "give 'after', 'before' or both")
+        }
+        guard condition.after != condition.before else {
+            throw AutomationError.invalid(field: "condition", reason: "'after' and 'before' are the same")
+        }
+        return .set(condition)
+    }
+
     /// Validates a `create_automation` call. Nothing is created.
     static func plan(_ arguments: [String: Any], in homes: [AutomationHomeModel]) throws -> (home: AutomationHomeModel, spec: AutomationSpec) {
         let home = try self.home(try string("home", in: arguments), in: homes)
@@ -274,22 +339,18 @@ enum AutomationAccess {
         guard let wanted = arguments["scenes"] as? [String], !wanted.isEmpty else {
             throw AutomationError.invalid(field: "scenes", reason: "give at least one scene id or name to run")
         }
-        let available = home.scenes.filter { $0.kind != .triggerOwned }
-        let scenes = try wanted.map { query -> SceneModel in
-            let matches = available.filter { same($0.id, query) || same($0.name, query) }
-            guard let scene = matches.first, matches.count == 1 else {
-                if matches.count > 1 { throw AutomationError.invalid(field: "scenes", reason: "\(matches.count) scenes are named '\(query)'; use the id") }
-                throw AutomationError.sceneNotFound(query: query, available: available.map(\.name))
-            }
-            return scene
-        }
+        let scenes = try self.scenes(wanted, among: home.scenes.filter { $0.kind != .triggerOwned })
 
         var enabled = true
         if let raw = arguments["enabled"], !(raw is NSNull) {
             guard let number = raw as? NSNumber, MCPJSON.isBoolean(number) else { throw AutomationError.invalid(field: "enabled", reason: "expected true or false") }
             enabled = number.boolValue
         }
-        return (home, AutomationSpec(name: name, trigger: trigger, weekdays: try weekdays(triggerArguments), scenes: scenes, enabled: enabled))
+        var condition: AutomationCondition?
+        if case .set(let wanted) = try self.condition(arguments) { condition = wanted }
+        let seconds = try endSeconds(arguments)
+        return (home, AutomationSpec(name: name, trigger: trigger, weekdays: try weekdays(triggerArguments), scenes: scenes, enabled: enabled,
+                                     condition: condition, endAfterSeconds: seconds.flatMap { $0 > 0 ? $0 : nil }))
     }
 
     /// What a spec will create, for a dry run and for the result.
@@ -309,7 +370,9 @@ enum AutomationAccess {
             "trigger": triggerSummary(.event(events: [event], endEvents: [], conditions: nil, weekdays: spec.weekdays, once: false)),
             "event": describe(event).json,
             "days": spec.weekdays.map { dayNames[$0 - 1] },
-            "scenes": spec.scenes.map { ["id": $0.id, "name": $0.name] }
+            "scenes": spec.scenes.map { ["id": $0.id, "name": $0.name] },
+            "condition": spec.condition.map { $0.text as Any } ?? NSNull(),
+            "endAfterSeconds": spec.endAfterSeconds.map { $0 as Any } ?? NSNull()
         ]
     }
 
@@ -326,6 +389,136 @@ enum AutomationAccess {
             result["note"] = "The automation was created but could not be enabled. Event automations need a home hub (Apple TV or HomePod)."
         }
         return result
+    }
+
+    // MARK: - Updating
+
+    /// The seconds of the automation's duration end event, if it has one.
+    static func endDuration(_ automation: AutomationModel) -> Double? {
+        guard case .event(_, let endEvents, _, _, _) = automation.kind else { return nil }
+        for case .duration(let seconds) in endEvents { return seconds }
+        return nil
+    }
+
+    /// `update_automation`: rename, turn-off time, days, condition, scenes added and
+    /// removed. Fields not given are left alone; triggers are never changed.
+    static func update(_ arguments: [String: Any], in homes: [AutomationHomeModel], dryRun: Bool) async throws -> [String: Any] {
+        let plan = try planUpdate(arguments, in: homes)
+        var result = plan.result
+        result["dryRun"] = dryRun
+        guard !dryRun else { return result }
+        for step in plan.steps { try await step() }
+        result["success"] = true
+        if let now = plan.home.automations.first(where: { $0.id == plan.id }) {
+            result["trigger"] = triggerSummary(now.kind)
+            result["scenes"] = now.scenes.map { $0.kind == .triggerOwned ? "(its own actions)" : $0.name }
+        }
+        return result
+    }
+
+    /// The changes an `update_automation` call would make, in words, for the change log.
+    static func planChanges(_ arguments: [String: Any], in homes: [AutomationHomeModel]) throws -> [String] {
+        try planUpdate(arguments, in: homes).result["changes"] as? [String] ?? []
+    }
+
+    private struct UpdatePlan {
+        let home: AutomationHomeModel
+        let id: String
+        let result: [String: Any]
+        let steps: [@MainActor () async throws -> Void]
+    }
+
+    private static func planUpdate(_ arguments: [String: Any], in homes: [AutomationHomeModel]) throws -> UpdatePlan {
+        let resolved = try find(arguments, in: homes)
+        let automation = resolved.automation, home = resolved.home
+        let newName = try string("new_name", in: arguments)
+        let seconds = try endSeconds(arguments).map { $0 > 0 ? $0 : nil }
+        let days: [Int]? = arguments["days"] == nil || arguments["days"] is NSNull ? nil : try weekdays(arguments)
+        let condition = try self.condition(arguments)
+        func list(_ key: String) throws -> [String] {
+            guard let raw = arguments[key], !(raw is NSNull) else { return [] }
+            guard let list = raw as? [String] else { throw AutomationError.invalid(field: key, reason: "expected a list of scene ids or names") }
+            return list
+        }
+        let adding = try scenes(try list("add_scenes"), among: home.scenes.filter { $0.kind != .triggerOwned })
+            .filter { scene in !automation.scenes.contains { $0.id == scene.id } }
+        let removing = try scenes(try list("remove_scenes"), among: automation.scenes.filter { $0.kind != .triggerOwned })
+
+        var oldDays: [Int] = [], oldConditions: String?
+        let isEvent: Bool
+        if case .event(_, _, let conditions, let weekdays, _) = automation.kind {
+            (oldDays, oldConditions, isEvent) = (weekdays.count == 7 ? [] : weekdays, conditions, true)
+        } else {
+            isEvent = false
+        }
+        if !isEvent {
+            for (field, given) in [("end_after_seconds", seconds != nil), ("days", days != nil), ("condition", condition != .absent)] where given {
+                throw AutomationError.invalid(field: field, reason: "only event automations have this; '\(automation.name)' is a timer")
+            }
+        }
+        if let newName, newName != automation.name,
+           home.automations.contains(where: { $0.id != automation.id && same($0.name, newName) }) {
+            throw AutomationError.nameTaken(name: newName)
+        }
+
+        let oldName = automation.name, oldSeconds = endDuration(automation)
+        var result: [String: Any] = ["id": automation.id, "name": newName ?? oldName, "home": home.name]
+        var changes: [String] = []
+        var steps: [@MainActor () async throws -> Void] = []
+        if let newName {
+            result["previousName"] = oldName
+            if newName != oldName {
+                changes.append("rename '\(oldName)' -> '\(newName)'")
+                steps.append { try await home.rename(automation, to: newName) }
+            }
+        }
+        if let seconds {
+            result["previousEndAfterSeconds"] = oldSeconds.map { $0 as Any } ?? NSNull()
+            result["endAfterSeconds"] = seconds.map { $0 as Any } ?? NSNull()
+            if seconds != oldSeconds {
+                changes.append("end after \(oldSeconds.map { "\(Int($0))s" } ?? "none") -> \(seconds.map { "\(Int($0))s" } ?? "none")")
+                steps.append { try await home.setEndDuration(seconds, for: automation) }
+            }
+        }
+        if let days {
+            let normal = days.count == 7 ? [] : days
+            result["previousDays"] = oldDays.map { dayNames[$0 - 1] }
+            result["days"] = normal.map { dayNames[$0 - 1] }
+            if normal != oldDays {
+                func show(_ days: [Int]) -> String { days.isEmpty ? "every day" : days.map { dayNames[$0 - 1] }.joined(separator: ",") }
+                changes.append("days \(show(oldDays)) -> \(show(normal))")
+                steps.append { try await home.setWeekdays(normal, for: automation) }
+            }
+        }
+        if condition != .absent {
+            var wanted: AutomationCondition?
+            if case .set(let value) = condition { wanted = value }
+            result["previousConditions"] = oldConditions.map { $0 as Any } ?? NSNull()
+            result["condition"] = wanted.map { $0.text as Any } ?? NSNull()
+            // The old conditions are only known as text, so a given condition is always applied.
+            if wanted != nil || oldConditions != nil {
+                changes.append("conditions \(oldConditions ?? "none") -> \(wanted?.text ?? "none")")
+                steps.append { try await home.setCondition(wanted, for: automation) }
+            }
+        }
+        if !adding.isEmpty {
+            result["addedScenes"] = adding.map(\.name)
+            changes.append("add scenes: \(adding.map(\.name).joined(separator: ", "))")
+            for scene in adding { steps.append { try await home.addScene(scene, to: automation) } }
+        }
+        if !removing.isEmpty {
+            result["removedScenes"] = removing.map(\.name)
+            changes.append("remove scenes: \(removing.map(\.name).joined(separator: ", "))")
+            for scene in removing { steps.append { try await home.removeScene(scene, from: automation) } }
+        }
+        let asked = newName != nil || seconds != nil || days != nil || condition != .absent
+            || arguments["add_scenes"] != nil || arguments["remove_scenes"] != nil
+        guard asked else {
+            throw AutomationError.invalid(field: "new_name", reason: "nothing to change: give new_name, end_after_seconds, days, condition, add_scenes or remove_scenes")
+        }
+        result["changes"] = changes
+        result["changed"] = !changes.isEmpty
+        return UpdatePlan(home: home, id: automation.id, result: result, steps: steps)
     }
 
     static func delete(_ resolved: ResolvedAutomation) async throws -> [String: Any] {

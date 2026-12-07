@@ -38,7 +38,7 @@ Generic characteristic access (`get_accessory`, `read_characteristic`, `write_ch
 
 Scenes are `SceneAccess` (`Core/Scenes`), backed by `HomeKit/HomeKitSceneAdapters.swift` and exposed in `MCP/Tools/SceneTools.swift`. Changes that are not a single characteristic write go through `ToolSupport.logged` so they reach the change log.
 
-Automations are `AutomationAccess` (`Core/Automations`), backed by `HomeKit/HomeKitAutomationAdapters.swift` and exposed in `MCP/Tools/AutomationTools.swift`: `HMTrigger`s are listed and explained, enabled and disabled, created (one time, sun or characteristic event that runs existing scenes) and deleted. Changes go through `ToolSupport.logged`.
+Automations are `AutomationAccess` (`Core/Automations`), backed by `HomeKit/HomeKitAutomationAdapters.swift` and exposed in `MCP/Tools/AutomationTools.swift`: `HMTrigger`s are listed and explained, enabled and disabled, created (one time, sun or characteristic event that runs existing scenes, with an optional time condition and turn-off time), edited in place by `update_automation` (name, turn-off time, days, condition, scenes; never the trigger) and deleted. Changes go through `ToolSupport.logged`.
 
 Televisions are `TVAccess` (`Core/Television`), exposed in `MCP/Tools/TVTools.swift`: a TV is any accessory with a Television service; inputs come from its InputSource services and volume from its Speaker service. Every TV write goes through `CharacteristicAccess.write` inside `ToolSupport.audited`.
 
