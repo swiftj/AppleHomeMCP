@@ -120,7 +120,8 @@ enum Housekeeping {
 
     // MARK: - Devices
 
-    /// `rename_device`: the accessory, or one of its services when `service` is given.
+    /// `rename_device`: the accessory together with its services of the same name, or one
+    /// service alone when `service` is given.
     static func planRename(_ arguments: [String: Any], in homes: [HousekeepingHomeModel]) throws -> HousekeepingPlan {
         let newName = try required("new_name", in: arguments)
         let (device, resolver) = try resolve(arguments, in: homes)
@@ -132,14 +133,27 @@ enum Housekeeping {
                                      "previousName": old, "name": newName, "home": home.name, "changed": old != newName]
         if service != nil { result["accessory"] = accessory.name }
         if let room = accessory.room?.name { result["room"] = room }
+        // The Home app shows the service's name on the tile, so services that carry
+        // the accessory's old name follow it. Differently named services are left alone.
+        let followers = service == nil
+            ? accessory.services.filter { HAPUUID.normalize($0.typeUUID) != accessoryInformation && same($0.name, old) && $0.name != newName }
+            : []
+        if !followers.isEmpty {
+            result["servicesRenamed"] = followers.map { ["id": $0.id, "type": HAPCatalogue.serviceName(for: $0.typeUUID)] }
+            result["changed"] = true
+        }
         let frozen = result
         return HousekeepingPlan(
             subject: old,
-            detail: "rename \(service == nil ? "accessory" : "service") '\(old)' -> '\(newName)'",
+            detail: "rename \(service == nil ? "accessory" : "service") '\(old)' -> '\(newName)'"
+                + (followers.isEmpty ? "" : " and its \(followers.count) service\(followers.count == 1 ? "" : "s") of the same name"),
             preview: frozen
         ) {
-            if old != newName {
-                if let service { try await home.rename(service: service, to: newName) } else { try await home.rename(accessory: accessory, to: newName) }
+            if let service {
+                if old != newName { try await home.rename(service: service, to: newName) }
+            } else {
+                if old != newName { try await home.rename(accessory: accessory, to: newName) }
+                for follower in followers { try await home.rename(service: follower, to: newName) }
             }
             return frozen.merging(["success": true]) { _, new in new }
         }

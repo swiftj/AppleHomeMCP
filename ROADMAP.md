@@ -494,6 +494,13 @@ Recorded on 6 December 2026 while doing step 0. They correct or sharpen the sect
 - Not done: installing it in Claude Desktop (a hand test, below). Unknown until then: whether macOS asks for HomeKit permission again for the copy under Claude's extensions folder, and whether Claude Desktop's launch keeps the app's foreground state that HomeKit needs.
 - Limits: the bundle carries a development-signed app, so it runs only on this Mac and for the 7 days the Personal Team profile lasts; a paid Developer ID would lift both. The bundle is not signed with `mcpb sign`.
 
+### First use from Claude Desktop, 6 December 2026
+
+- The extension was installed in Claude Desktop and its 46 tools used from a chat. Listings and a fresh device read worked, so Claude Desktop's launch keeps the foreground state HomeKit needs.
+- First real changes made through the tools, all successful: `manage_room` delete (5 empty rooms), `move_device` (2), `rename_device` (14 accessories and their services), `manage_zone` add_rooms and create, `delete_automation` (4). None has been compared with the Home app yet.
+- Finding: renaming an accessory leaves its services with the old name, and the Home app shows the service name. `rename_device` now renames the services that carry the accessory's old name along with it (`servicesRenamed` in the result); a service named on its own is still renamed alone.
+- Finding: an automation whose trigger device has been removed comes back with no events and can never fire, while a shortcut automation keeps its events and shows no actions ("When The Last Person Leaves Home"). So "no events, plain actions" means dead; "no events, no actions" is still ambiguous.
+
 ### Hand tests saved for the end
 
 Nothing below has been run against a real device; John asked to do them together once all code is written.

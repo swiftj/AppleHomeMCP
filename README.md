@@ -90,7 +90,7 @@ This table is generated from the app's tool registry by `scripts/update-tool-doc
 | `set_automation_enabled` | Configure | Enable or disable an automation, and report its state before and after. |
 | `create_automation` | Configure | Create an automation that runs one or more existing scenes at a time of day, at sunrise or sunset (with an offset), or when a device value changes to a given value. Everything is validated before anything is created. With dry_run, returns what would be created. Automations triggered by people arriving or leaving cannot be created here. |
 | `delete_automation` | Configure | Delete an automation. The scenes it ran are kept, except one the automation owned itself. |
-| `rename_device` | Configure | Rename an accessory, or one of its services when 'service' is given. Returns the old and new names. Siri and anything that refers to the device by name follow the new name; ids do not change. |
+| `rename_device` | Configure | Rename an accessory together with its services that carry the same name (the Home app shows the service name), or one service alone when 'service' is given. Returns the old and new names. Siri and anything that refers to the device by name follow the new name; ids do not change. |
 | `move_device` | Configure | Move an accessory to another room of its home. Returns the old and new rooms. 'default' as the room means the home's default room. |
 | `manage_room` | Configure | Create, rename or delete a room. Deleting a room moves its accessories to the home's default room and takes it out of its zones; the result (and a dry run) says how many accessories move and which. |
 | `list_zones` | Read | Every zone (a named set of rooms, such as Upstairs) in each home, with its rooms. |

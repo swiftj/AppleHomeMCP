@@ -86,12 +86,24 @@ final class HousekeepingTests: XCTestCase {
 
     func testRenameAccessoryAndService() async throws {
         let plan = try Housekeeping.planRename(["name": "Lamp", "new_name": " Desk Lamp "], in: [home])
-        XCTAssertEqual(plan.detail, "rename accessory 'Lamp' -> 'Desk Lamp'")
+        XCTAssertEqual(plan.detail, "rename accessory 'Lamp' -> 'Desk Lamp' and its 1 service of the same name")
         XCTAssertEqual(plan.preview["previousName"] as? String, "Lamp")
         XCTAssertTrue(home.log.isEmpty)
         let done = try await plan.apply()
         XCTAssertEqual(done["success"] as? Bool, true)
         XCTAssertEqual(lamp.name, "Desk Lamp")
+        // The service named like the accessory follows it; the information service does not.
+        XCTAssertEqual(lampLight.name, "Desk Lamp")
+        XCTAssertEqual((plan.preview["servicesRenamed"] as? [[String: Any]])?.count, 1)
+        XCTAssertEqual(home.log, ["rename accessory Lamp Desk Lamp", "rename service Lamp Desk Lamp"])
+        // Services with their own names are left alone, and a leftover service name is caught up.
+        let keeps = try Housekeeping.planRename(["name": "Combo", "new_name": "Combo"], in: [home])
+        XCTAssertNil(keeps.preview["servicesRenamed"])
+        lampLight.name = "desk lamp"
+        let catchUp = try Housekeeping.planRename(["id": lamp.id, "new_name": "Desk Lamp"], in: [home])
+        XCTAssertEqual(catchUp.preview["changed"] as? Bool, true)
+        _ = try await catchUp.apply()
+        XCTAssertEqual(lampLight.name, "Desk Lamp")
 
         let service = try Housekeeping.planRename(["id": combo.id, "service": "Fan", "new_name": "Ceiling Fan"], in: [home])
         XCTAssertEqual(service.preview["kind"] as? String, "service")

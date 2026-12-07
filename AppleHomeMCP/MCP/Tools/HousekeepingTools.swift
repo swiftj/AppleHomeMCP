@@ -55,7 +55,7 @@ enum HousekeepingTools {
 
     static let renameDevice = MCPTool(
         name: "rename_device",
-        description: "Rename an accessory, or one of its services when 'service' is given. Returns the old and new names. Siri and anything that refers to the device by name follow the new name; ids do not change.",
+        description: "Rename an accessory together with its services that carry the same name (the Home app shows the service name), or one service alone when 'service' is given. Returns the old and new names. Siri and anything that refers to the device by name follow the new name; ids do not change.",
         inputSchema: [
             "type": "object",
             "properties": deviceProperties.merging([
