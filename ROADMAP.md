@@ -512,6 +512,18 @@ Recorded on 6 December 2026 while doing step 0. They correct or sharpen the sect
 - "Request not handled." may also depend on the process, not only the change: a copy of the server started from a shell was refused when deleting the old Home-app automation, and the copy Claude Desktop runs deleted it straight away. The same shell-started copy had just created a scene and an automation. Other projects (iMCP issue 317) tie this text to the app not being active. Not yet narrowed down; worth retrying the night `update_automation` from Claude Desktop.
 - Not verified: that HomeKit undoes a regular scene at the end of the time, the way it does for actions the Home app attaches to the automation itself; and that the night condition behaves as the Home app's "At night".
 
+### Presence, value conditions and trigger editing, 7 December 2026
+
+Done after comparing with the HomeClaw project (omarshahine/HomeClaw).
+
+- `create_automation` takes a `presence` trigger (`event`: arrives, leaves, first_arrives, last_leaves; `who`: anyone or me) and conditions on device values (`condition.devices`: device, characteristic, comparison, value), alone or with a time window (`after`/`before`, or `time`: night or day). Everything given must hold; the parts are joined with AND.
+- `update_automation` takes a `trigger`, which replaces every event that starts the automation (`HMEventTrigger.updateEvents`), and `recreate`. With `recreate` a replacement is built first under the name "<name> (replacement)", switched off; then the original is deleted, and the replacement is renamed and given the original's enabled state. If building or deleting fails, the replacement and any scene made for it are removed. The automation's own actions are copied into a new scene named after it. The id changes (`previousId` in the result).
+- Recreating refuses, before touching anything, when it cannot copy something: existing conditions (HomeKit only hands them back as text, so `condition` must be given, or "none"), a trigger that is not one time, sun or device-value event (give `trigger`), an end event that is not a time, and actions that are not device values.
+- A timer automation can only be changed with `recreate` and a `trigger`; it becomes an event automation.
+- `list_devices` with type `camera` found nothing: HomeKit does not hand third-party apps the camera stream service. An accessory with a camera profile now counts as a camera and carries `camera: true`; its `type` is still decided by precedence (the Aqara camera and the doorbell stay `security_system`).
+- Checked: unit tests (364), and dry runs on the real home: a presence automation with a night and lock-state condition, a recreate of "Entrance Front Door Unlocks" (five own actions into a scene), a trigger change. Nothing was changed there.
+- Not verified on a real home: creating a presence automation (it may need location access), a device-value condition, an in-place trigger change, and a recreate.
+
 ### Hand tests saved for the end
 
 Nothing below has been run against a real device; John asked to do them together once all code is written.
@@ -528,6 +540,7 @@ Nothing below has been run against a real device; John asked to do them together
 - Housekeeping: rename a device and one service with `rename_device` and rename them back; move a device to another room and back with `move_device`; create, rename and delete a test room with `manage_room`, including deleting it while it holds one device; create a test zone, add and remove a room, delete it with `manage_zone`; the same for a group with `manage_group`. Each should show in the Home app and in `get_change_log`.
 - Extension: run `scripts/package-extension.py`, install `dist/AppleHomeMCP.mcpb` in Claude Desktop (Settings, Extensions), check that the 46 tools appear, that `list_devices` and a fresh `get_device_state` work from a chat, and that the per-tool permissions behave as wanted.
 - Automation editing: with `update_automation`, change a turn-off time and see the light go off after it; set `condition` to night and see it not fire by day; create an automation with `end_after_seconds` that runs a scene and see whether the scene is undone at the end.
+- Presence, conditions and recreate: create a `presence` automation (last_leaves) and see it in the Home app; create one with a device-value condition and check it only runs when the value holds; change a test automation's trigger in place; `recreate` a test automation that has its own actions and check the new scene, the name and the enabled state; `list_devices` with type `camera`.
 - No stray window in Mission Control or Cmd-Tab while a client has the server running; reads still work after sleep and screen lock.
 - First launch from Finder still shows the HomeKit permission prompt.
 

@@ -32,6 +32,13 @@ protocol AccessoryModel {
     var firmwareVersion: String? { get }
     var isBridged: Bool { get }
     var services: [ServiceModel] { get }
+    /// Whether the accessory has a camera (`HMAccessory.cameraProfiles`). HomeKit does not
+    /// hand third-party apps the camera stream service, so the services cannot tell.
+    var hasCamera: Bool { get }
+}
+
+extension AccessoryModel {
+    var hasCamera: Bool { false }
 }
 
 /// Mirrors `HMService`.

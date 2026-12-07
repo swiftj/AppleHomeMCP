@@ -24,6 +24,9 @@ final class FakeAutomationHome: AutomationHomeModel {
     /// When false, a new automation stays disabled, as without a home hub.
     var canEnable = true
     var refuses = false
+    var refusesDelete = false
+    var refusesRename = false
+    var writes: [(scene: String, value: Any)] = []
 
     init(_ name: String = "Home", isPrimary: Bool = true, accessories: [FakeAccessory] = [], scenes: [FakeScene] = [],
          automations: [FakeAutomation] = []) {
@@ -61,7 +64,18 @@ final class FakeAutomationHome: AutomationHomeModel {
         }
     }
 
-    func rename(_ automation: AutomationModel, to name: String) async throws { try change(automation) { $0.name = name } }
+    func rename(_ automation: AutomationModel, to name: String) async throws {
+        if refusesRename { throw Refused() }
+        try change(automation) { $0.name = name }
+    }
+
+    func setTrigger(_ trigger: AutomationTriggerSpec, for automation: AutomationModel) async throws {
+        let event = AutomationAccess.event(for: trigger, home: self)
+        try change(automation) { fake in
+            guard case .event(_, let endEvents, let conditions, let weekdays, let once) = fake.kind else { return }
+            fake.kind = .event(events: [event], endEvents: endEvents, conditions: conditions, weekdays: weekdays, once: once)
+        }
+    }
 
     func setEndDuration(_ seconds: Double?, for automation: AutomationModel) async throws {
         try changeEvent(automation) { endEvents, _, _ in
@@ -88,23 +102,31 @@ final class FakeAutomationHome: AutomationHomeModel {
         if refuses { throw Refused() }
         created.append(spec)
         let automation = FakeAutomation(name: spec.name, isEnabled: spec.enabled && canEnable,
-                                        kind: .event(events: [], endEvents: [], conditions: nil, weekdays: spec.weekdays, once: false),
+                                        kind: .event(events: [AutomationAccess.event(for: spec.trigger, home: self)],
+                                                     endEvents: spec.endAfterSeconds.map { [.duration(seconds: $0)] } ?? [],
+                                                     conditions: spec.condition?.text, weekdays: spec.weekdays, once: false),
                                         scenes: spec.scenes)
         automations.append(automation)
         return automation
     }
 
     func deleteAutomation(_ automation: AutomationModel) async throws {
-        if refuses { throw Refused() }
+        if refuses || refusesDelete { throw Refused() }
         automations.removeAll { $0.id == automation.id }
     }
 
     // Scene editing is not what these tests are about.
     func execute(_ scene: SceneModel) async throws {}
-    func createScene(named name: String) async throws -> SceneModel { FakeScene(name) }
-    func deleteScene(_ scene: SceneModel) async throws {}
+    func createScene(named name: String) async throws -> SceneModel {
+        let scene = FakeScene(name)
+        scenes.append(scene)
+        return scene
+    }
+    func deleteScene(_ scene: SceneModel) async throws { scenes.removeAll { $0.id == scene.id } }
     func rename(_ scene: SceneModel, to name: String) async throws {}
-    func addWrite(of value: Any, to characteristic: CharacteristicModel, in scene: SceneModel) async throws {}
+    func addWrite(of value: Any, to characteristic: CharacteristicModel, in scene: SceneModel) async throws {
+        writes.append((scene.name, value))
+    }
     func updateTarget(of action: SceneActionModel, in scene: SceneModel, to value: Any) async throws {}
     func removeAction(_ action: SceneActionModel, from scene: SceneModel) async throws {}
 }
@@ -272,6 +294,149 @@ final class AutomationAccessTests: XCTestCase {
         }
     }
 
+    func testUpdateTriggerInPlace() async throws {
+        let h = home()
+        h.automations = [
+            FakeAutomation(name: "Porch", kind: .event(events: [.time(hour: 7, minute: 0)], endEvents: [], conditions: nil, weekdays: [], once: false),
+                           scenes: [h.scenes[0]]),
+            FakeAutomation(name: "Timer", kind: .timer(fireDate: Date(), recurrence: nil), scenes: [h.scenes[0]])
+        ]
+        let arguments: [String: Any] = ["name": "Porch", "trigger": ["type": "presence", "event": "last_leaves", "days": ["mon"]]]
+        let dry = try await AutomationAccess.update(arguments, in: [h], dryRun: true)
+        XCTAssertEqual(dry["changes"] as? [String], ["trigger 'When at 07:00' -> 'When the last person leaves home (anyone in the home)'",
+                                                     "days every day -> mon"])
+        let done = try await AutomationAccess.update(arguments, in: [h], dryRun: false)
+        XCTAssertEqual(done["trigger"] as? String, "When the last person leaves home (anyone in the home), on Mon")
+        XCTAssertEqual(done["id"] as? String, h.automations[0].id)
+        XCTAssertNil(done["previousId"])
+        do {
+            _ = try await AutomationAccess.update(["name": "Timer", "trigger": ["type": "sunset"]], in: [h], dryRun: true)
+            XCTFail("expected an error")
+        } catch let error as AutomationError { XCTAssertTrue(error.message.contains("recreate: true"), error.message) }
+    }
+
+    func testRecreate() async throws {
+        let h = home()
+        let lamp = h.accessories[1] as! FakeAccessory
+        let power = lamp.services[0].characteristics[0] as! FakeCharacteristic
+        let owned = FakeScene("x", kind: .triggerOwned, actions: [.write(power, to: true, service: nil, accessory: lamp)])
+        let original = FakeAutomation(name: "Porch", kind: .event(events: [.characteristic(watched(h), value: 0)],
+                                                                  endEvents: [.duration(seconds: 120)], conditions: nil, weekdays: [2], once: false),
+                                      scenes: [owned, h.scenes[0]])
+        h.automations = [original, FakeAutomation(name: "Timer", kind: .timer(fireDate: Date(), recurrence: nil), scenes: [h.scenes[1]])]
+        let arguments: [String: Any] = ["name": "Porch", "recreate": true, "condition": "night", "end_after_seconds": 180]
+        let dry = try await AutomationAccess.update(arguments, in: [h], dryRun: true)
+        XCTAssertEqual(dry["createdScenes"] as? [String], ["Porch"])
+        XCTAssertEqual((dry["changes"] as? [String])?.suffix(2).first, "copy its own 1 action into new scene 'Porch'")
+        XCTAssertEqual(h.automations.count, 2)
+
+        let done = try await AutomationAccess.update(arguments, in: [h], dryRun: false)
+        XCTAssertEqual(done["previousId"] as? String, original.id)
+        XCTAssertNotEqual(done["id"] as? String, original.id)
+        XCTAssertEqual(done["enabled"] as? Bool, true)
+        XCTAssertEqual(done["scenes"] as? [String], ["Evening", "Porch"])
+        XCTAssertEqual(h.automations.map(\.name).sorted(), ["Porch", "Timer"])
+        let spec = try XCTUnwrap(h.created.last)
+        XCTAssertEqual(spec.name, "Porch (replacement)")
+        XCTAssertFalse(spec.enabled)
+        XCTAssertEqual(spec.weekdays, [2])
+        XCTAssertEqual(spec.condition, .night)
+        XCTAssertEqual(spec.endAfterSeconds, 180)
+        guard case .characteristic(_, let value) = spec.trigger else { return XCTFail("expected the same trigger") }
+        XCTAssertEqual(value as? Int, 0)
+        XCTAssertEqual(h.writes.map(\.scene), ["Porch"])
+
+        // A timer becomes an event automation when a trigger is given.
+        let timer = try await AutomationAccess.update(["name": "Timer", "recreate": true, "trigger": ["type": "time", "time": "06:30"]], in: [h], dryRun: false)
+        XCTAssertEqual(timer["trigger"] as? String, "When at 06:30")
+
+        // Existing conditions cannot be copied, nor a trigger HomeKit only describes.
+        let cases: [([String: Any], String)] = [
+            (["name": "Porch", "recreate": true], "cannot be copied; give 'condition'"),
+            (["name": "Away", "recreate": true], "give 'trigger'"),
+            (["name": "Media", "recreate": true], "not a device value")
+        ]
+        h.automations.append(FakeAutomation(name: "Away", kind: .event(events: [.presence("x")], endEvents: [], conditions: nil, weekdays: [], once: false),
+                                            scenes: [h.scenes[0]]))
+        h.automations.append(FakeAutomation(name: "Media", kind: .event(events: [.time(hour: 1, minute: 0)], endEvents: [], conditions: nil, weekdays: [], once: false),
+                                            scenes: [FakeScene("y", kind: .triggerOwned, actions: [.opaque()])]))
+        for (arguments, expected) in cases {
+            do {
+                _ = try await AutomationAccess.update(arguments, in: [h], dryRun: true)
+                XCTFail("expected an error containing '\(expected)'")
+            } catch let error as AutomationError { XCTAssertTrue(error.message.contains(expected), "\(error.message) vs \(expected)") }
+        }
+    }
+
+    func testRecreateUndoesItselfWhenTheOriginalCannotBeDeleted() async throws {
+        let h = home()
+        let lamp = h.accessories[1] as! FakeAccessory
+        let power = lamp.services[0].characteristics[0] as! FakeCharacteristic
+        let owned = FakeScene("x", kind: .triggerOwned, actions: [.write(power, to: true, service: nil, accessory: lamp)])
+        h.automations = [FakeAutomation(name: "Porch", kind: .event(events: [.time(hour: 7, minute: 0)], endEvents: [], conditions: nil, weekdays: [], once: false),
+                                        scenes: [owned])]
+        let before = h.scenes.count
+        h.refusesDelete = true
+        do {
+            _ = try await AutomationAccess.update(["name": "Porch", "recreate": true], in: [h], dryRun: false)
+            XCTFail("expected an error")
+        } catch { XCTAssertTrue(error is FakeAutomationHome.Refused) }
+        XCTAssertEqual(h.automations.map(\.name), ["Porch", "Porch (replacement)"], "the fake refuses every delete, so the replacement stays here")
+        XCTAssertEqual(h.scenes.count, before)
+
+        // Renaming fails after the original is gone: the error says where the replacement is.
+        h.automations.removeLast()
+        h.refusesDelete = false
+        h.refusesRename = true
+        do {
+            _ = try await AutomationAccess.update(["name": "Porch", "recreate": true], in: [h], dryRun: false)
+            XCTFail("expected an error")
+        } catch let error as AutomationError {
+            XCTAssertTrue(error.message.contains("Porch (replacement)"), error.message)
+            XCTAssertEqual(error.fields["id"] as? String, h.automations.first?.id)
+        }
+        XCTAssertEqual(h.automations.map(\.name), ["Porch (replacement)"])
+    }
+
+    func testPresenceTriggerAndValueConditions() async throws {
+        let h = home()
+        let arguments: [String: Any] = [
+            "name": "Lock up", "scenes": ["Evening"], "trigger": ["type": "presence", "event": "last_leaves", "who": "anyone"],
+            "condition": ["time": "night", "devices": [
+                ["name": "Front Door", "characteristic": "LockCurrentState", "value": "unsecured"],
+                ["name": "Lamp", "characteristic": "Brightness", "comparison": ">=", "value": 50]
+            ]]
+        ]
+        let dry = try await AutomationAccess.create(arguments, in: [h], dryRun: true)
+        XCTAssertEqual(dry["trigger"] as? String, "When the last person leaves home (anyone in the home)")
+        XCTAssertEqual(dry["condition"] as? String,
+                       "only between sunset and sunrise, when Front Door LockCurrentState is unsecured and Lamp Brightness is at least 50")
+        _ = try await AutomationAccess.create(arguments, in: [h], dryRun: false)
+        let spec = try XCTUnwrap(h.created.last)
+        guard case .presence(.lastLeaves, .anyone) = spec.trigger else { return XCTFail("expected a presence trigger") }
+        XCTAssertEqual(spec.condition?.values.map(\.comparison), [.equals, .greaterOrEqual])
+        XCTAssertEqual(spec.condition?.values.first?.value as? Int, 0)
+
+        let cases: [([String: Any], [String: Any]?, String)] = [
+            (["type": "presence"], nil, "first_arrives"),
+            (["type": "presence", "event": "arrives", "who": "bob"], nil, "anyone"),
+            (["type": "sunset"], ["devices": [["name": "Front Door", "characteristic": "LockCurrentState", "comparison": "about", "value": "unsecured"]]], "not a comparison"),
+            (["type": "sunset"], ["devices": [["name": "Lamp", "characteristic": "On", "comparison": "less_than", "value": true]]], "needs a number"),
+            (["type": "sunset"], ["devices": [["name": "Nope", "characteristic": "On", "value": true]]], "Nope"),
+            (["type": "sunset"], ["devices": [["name": "Lamp", "characteristic": "On"]]], "give the 'value'"),
+            (["type": "sunset"], ["time": "night", "after": "sunset"], "not both"),
+            (["type": "sunset"], [String: Any](), "give 'after'")
+        ]
+        for (trigger, condition, expected) in cases {
+            var arguments: [String: Any] = ["name": "X", "scenes": ["Evening"], "trigger": trigger]
+            if let condition { arguments["condition"] = condition }
+            do {
+                _ = try await AutomationAccess.create(arguments, in: [h], dryRun: true)
+                XCTFail("expected an error containing '\(expected)'")
+            } catch let error as AutomationError { XCTAssertTrue(error.message.contains(expected), "\(error.message) vs \(expected)") }
+        }
+    }
+
     func testConditions() throws {
         XCTAssertEqual(try AutomationAccess.condition([:]), .absent)
         XCTAssertEqual(try AutomationAccess.condition(["condition": "None"]), .remove)
@@ -361,7 +526,7 @@ final class AutomationAccessTests: XCTestCase {
             (["name": "A", "scenes": ["Evening"]], "trigger"),
             (["name": "A", "trigger": ["type": "time", "time": "25:00"], "scenes": ["Evening"]], "HH:MM"),
             (["name": "A", "trigger": ["type": "time", "time": "07:00", "days": ["someday"]], "scenes": ["Evening"]], "not a day"),
-            (["name": "A", "trigger": ["type": "presence"], "scenes": ["Evening"]], "cannot be created"),
+            (["name": "A", "trigger": ["type": "location"], "scenes": ["Evening"]], "cannot be created"),
             (["name": "A", "trigger": ["type": "sunrise", "offset_minutes": 9000], "scenes": ["Evening"]], "offset_minutes"),
             (["name": "A", "trigger": ok], "scene"),
             (["name": "A", "trigger": ok, "scenes": ["Nope"]], "Scene not found"),

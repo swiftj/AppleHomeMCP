@@ -125,6 +125,14 @@ final class DeviceCoreTests: XCTestCase {
         XCTAssertEqual(try names(DeviceFilter(type: "battery")), ["Front Door"])
         XCTAssertEqual(try names(DeviceFilter(type: "WindowCovering")), ["Blind"])
         XCTAssertEqual(try names(DeviceFilter(room: "Lounge", type: "light")), ["Lamp"])
+        // HomeKit hides the camera stream service, so a camera is known by its profile.
+        XCTAssertEqual(try names(DeviceFilter(type: "camera")), [])
+        let alarm = try XCTUnwrap(home.accessories.first { $0.name == "Alarm" } as? FakeAccessory)
+        alarm.hasCamera = true
+        XCTAssertEqual(try names(DeviceFilter(type: "camera")), ["Alarm"])
+        XCTAssertEqual(try DeviceListing.list([home], filter: DeviceFilter(type: "camera")).first?["camera"] as? Bool, true)
+        XCTAssertEqual(DeviceListing.type(of: alarm), "security_system")
+        alarm.hasCamera = false
         XCTAssertThrowsError(try names(DeviceFilter(room: "Attic")))
         XCTAssertThrowsError(try names(DeviceFilter(type: "spaceship")))
         XCTAssertThrowsError(try DeviceFilter(arguments: ["reachable": "yes"]))

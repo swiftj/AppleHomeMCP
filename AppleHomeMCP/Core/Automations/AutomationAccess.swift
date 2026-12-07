@@ -214,7 +214,7 @@ enum AutomationAccess {
 
     private static func trigger(_ arguments: [String: Any], home: AutomationHomeModel) throws -> AutomationTriggerSpec {
         guard let type = try string("type", in: arguments)?.lowercased() else {
-            throw AutomationError.invalid(field: "trigger", reason: "give 'type': time, sunrise, sunset or characteristic")
+            throw AutomationError.invalid(field: "trigger", reason: "give 'type': time, sunrise, sunset, characteristic or presence")
         }
         switch type {
         case "time":
@@ -239,26 +239,76 @@ enum AutomationAccess {
             guard let raw = arguments["value"], !(raw is NSNull) else {
                 throw AutomationError.invalid(field: "value", reason: "give the value that starts the automation")
             }
-            do {
-                var addressing = arguments
-                addressing.removeValue(forKey: "service")
-                let device = try DeviceResolver(homes: [home]).resolve(DeviceSelector(arguments: addressing))
-                let located = try CharacteristicAccess.locate(query, on: device, service: try string("service", in: arguments))
-                guard located.characteristic.properties.notifying else {
-                    throw AutomationError.invalid(field: "characteristic", reason: "\(located.name) on '\(device.accessory.name)' does not report changes, so it cannot start an automation")
-                }
-                guard let kind = located.kind else { throw CharacteristicError.unsupportedFormat(name: located.name, format: "unknown") }
-                let value = try CharacteristicValue.coerce(raw, name: located.name, kind: kind,
-                                                           metadata: located.characteristic.metadata, catalogue: located.entry)
-                return .characteristic(located.characteristic, value: value)
-            } catch let error as AddressingError {
-                throw AutomationError.invalid(field: "trigger", reason: error.message, fields: error.fields)
-            } catch let error as CharacteristicError {
-                throw AutomationError.invalid(field: "trigger", reason: error.message, fields: error.fields)
+            let watched = try deviceValue(arguments, query: query, raw: raw, home: home, field: "trigger")
+            guard watched.located.characteristic.properties.notifying else {
+                throw AutomationError.invalid(field: "characteristic", reason: "\(watched.located.name) on '\(watched.device)' does not report changes, so it cannot start an automation")
             }
+            return .characteristic(watched.located.characteristic, value: watched.value)
+        case "presence":
+            let names = PresenceEventKind.allCases.map(\.rawValue).joined(separator: ", ")
+            guard let event = try string("event", in: arguments).flatMap({ PresenceEventKind(rawValue: $0.lowercased()) }) else {
+                throw AutomationError.invalid(field: "event", reason: "give one of: \(names)")
+            }
+            var who = PresenceWho.anyone
+            if let raw = try string("who", in: arguments) {
+                guard let found = PresenceWho(rawValue: raw.lowercased()) else {
+                    throw AutomationError.invalid(field: "who", reason: "expected anyone (everyone in the home) or me (the user this Mac is signed in as)")
+                }
+                who = found
+            }
+            return .presence(event, who: who)
         default:
-            throw AutomationError.invalid(field: "type", reason: "'\(type)' cannot be created here; use time, sunrise, sunset or characteristic")
+            throw AutomationError.invalid(field: "type", reason: "'\(type)' cannot be created here; use time, sunrise, sunset, characteristic or presence")
         }
+    }
+
+    /// A device, one of its characteristics and a value for it, from `id` or `name`
+    /// (with `room`), `service`, and the given characteristic and value.
+    private static func deviceValue(_ arguments: [String: Any], query: String, raw: Any, home: AutomationHomeModel,
+                                    field: String) throws -> (located: LocatedCharacteristic, device: String, value: Any) {
+        do {
+            var addressing = arguments
+            addressing.removeValue(forKey: "service")
+            let device = try DeviceResolver(homes: [home]).resolve(DeviceSelector(arguments: addressing))
+            let located = try CharacteristicAccess.locate(query, on: device, service: try string("service", in: arguments))
+            guard let kind = located.kind else { throw CharacteristicError.unsupportedFormat(name: located.name, format: "unknown") }
+            let value = try CharacteristicValue.coerce(raw, name: located.name, kind: kind,
+                                                       metadata: located.characteristic.metadata, catalogue: located.entry)
+            return (located, device.accessory.name, value)
+        } catch let error as AddressingError {
+            throw AutomationError.invalid(field: field, reason: error.message, fields: error.fields)
+        } catch let error as CharacteristicError {
+            throw AutomationError.invalid(field: field, reason: error.message, fields: error.fields)
+        }
+    }
+
+    /// One entry of `condition.devices`.
+    private static func valueCondition(_ raw: Any, home: AutomationHomeModel) throws -> AutomationValueCondition {
+        let field = "condition.devices"
+        guard let entry = raw as? [String: Any] else {
+            throw AutomationError.invalid(field: field, reason: "each entry is an object with a device ('id' or 'name'), 'characteristic' and 'value'")
+        }
+        guard let query = try string("characteristic", in: entry) else {
+            throw AutomationError.invalid(field: field, reason: "give the 'characteristic' to check, such as LockCurrentState")
+        }
+        guard let rawValue = entry["value"], !(rawValue is NSNull) else {
+            throw AutomationError.invalid(field: field, reason: "give the 'value' to compare \(query) with")
+        }
+        var comparison = ValueComparison.equals
+        if let text = try string("comparison", in: entry) {
+            guard let found = ValueComparison(argument: text) else {
+                throw AutomationError.invalid(field: field, reason: "'\(text)' is not a comparison; use \(ValueComparison.allCases.map(\.rawValue).joined(separator: ", "))")
+            }
+            comparison = found
+        }
+        let checked = try deviceValue(entry, query: query, raw: rawValue, home: home, field: field)
+        if comparison.isOrdered {
+            guard let number = checked.value as? NSNumber, !MCPJSON.isBoolean(number) else {
+                throw AutomationError.invalid(field: field, reason: "\(comparison.rawValue) needs a number; \(checked.located.name) on '\(checked.device)' is not one")
+            }
+        }
+        let text = "\(checked.device) \(checked.located.name) \(comparison.symbol) \(show(checked.value, entry: checked.located.entry))"
+        return AutomationValueCondition(characteristic: checked.located.characteristic, comparison: comparison, value: checked.value, text: text)
     }
 
     private static func scenes(_ wanted: [String], among available: [SceneModel]) throws -> [SceneModel] {
@@ -300,9 +350,10 @@ enum AutomationAccess {
         return .time(hour: hour, minute: minute)
     }
 
-    /// `condition`: "night", "day", "none", or an object with `after` and/or `before`,
-    /// each sunrise, sunset or HH:MM.
-    static func condition(_ arguments: [String: Any]) throws -> ConditionArgument {
+    /// `condition`: "night", "day", "none", or an object with a time window (`after`
+    /// and/or `before`, each sunrise, sunset or HH:MM, or `time`: night or day) and/or
+    /// `devices`: values that must hold. `home` is needed to find the devices.
+    static func condition(_ arguments: [String: Any], home: AutomationHomeModel? = nil) throws -> ConditionArgument {
         guard let raw = arguments["condition"], !(raw is NSNull) else { return .absent }
         if let text = raw as? String {
             switch text.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
@@ -313,14 +364,33 @@ enum AutomationAccess {
             }
         }
         guard let object = raw as? [String: Any] else {
-            throw AutomationError.invalid(field: "condition", reason: "expected night, day, none, or an object with 'after' and/or 'before' (sunrise, sunset or HH:MM)")
+            throw AutomationError.invalid(field: "condition", reason: "expected night, day, none, or an object with 'after' and/or 'before' (sunrise, sunset or HH:MM), 'time' (night or day) and/or 'devices'")
         }
-        let condition = AutomationCondition(after: try timePoint(object["after"], field: "condition.after"),
-                                            before: try timePoint(object["before"], field: "condition.before"))
-        guard condition.after != nil || condition.before != nil else {
-            throw AutomationError.invalid(field: "condition", reason: "give 'after', 'before' or both")
+        var after = try timePoint(object["after"], field: "condition.after")
+        var before = try timePoint(object["before"], field: "condition.before")
+        if let time = try string("time", in: object)?.lowercased() {
+            guard after == nil, before == nil else {
+                throw AutomationError.invalid(field: "condition.time", reason: "give 'time' or 'after'/'before', not both")
+            }
+            switch time {
+            case "night": (after, before) = (AutomationCondition.night.after, AutomationCondition.night.before)
+            case "day": (after, before) = (AutomationCondition.day.after, AutomationCondition.day.before)
+            default: throw AutomationError.invalid(field: "condition.time", reason: "expected night or day")
+            }
         }
-        guard condition.after != condition.before else {
+        var values: [AutomationValueCondition] = []
+        if let rawDevices = object["devices"], !(rawDevices is NSNull) {
+            guard let list = rawDevices as? [Any] else {
+                throw AutomationError.invalid(field: "condition.devices", reason: "expected a list of device value checks")
+            }
+            guard let home else { throw AutomationError.invalid(field: "condition.devices", reason: "no home to find the devices in") }
+            values = try list.map { try valueCondition($0, home: home) }
+        }
+        let condition = AutomationCondition(after: after, before: before, values: values)
+        guard condition.hasTime || !values.isEmpty else {
+            throw AutomationError.invalid(field: "condition", reason: "give 'after', 'before', 'time' or 'devices'")
+        }
+        guard after == nil || after != before else {
             throw AutomationError.invalid(field: "condition", reason: "'after' and 'before' are the same")
         }
         return .set(condition)
@@ -347,24 +417,29 @@ enum AutomationAccess {
             enabled = number.boolValue
         }
         var condition: AutomationCondition?
-        if case .set(let wanted) = try self.condition(arguments) { condition = wanted }
+        if case .set(let wanted) = try self.condition(arguments, home: home) { condition = wanted }
         let seconds = try endSeconds(arguments)
         return (home, AutomationSpec(name: name, trigger: trigger, weekdays: try weekdays(triggerArguments), scenes: scenes, enabled: enabled,
                                      condition: condition, endAfterSeconds: seconds.flatMap { $0 > 0 ? $0 : nil }))
     }
 
     /// What a spec will create, for a dry run and for the result.
-    static func describe(_ spec: AutomationSpec, home: AutomationHomeModel) -> [String: Any] {
-        let event: AutomationEvent
-        switch spec.trigger {
-        case .time(let hour, let minute): event = .time(hour: hour, minute: minute)
-        case .sun(let sun, let offset): event = .sun(sun, offsetMinutes: offset)
+    /// The event a trigger spec will become, for describing it.
+    nonisolated static func event(for trigger: AutomationTriggerSpec, home: AutomationHomeModel) -> AutomationEvent {
+        switch trigger {
+        case .time(let hour, let minute): return .time(hour: hour, minute: minute)
+        case .sun(let sun, let offset): return .sun(sun, offsetMinutes: offset)
+        case .presence(let kind, let who): return .presence(kind.text(who))
         case .characteristic(let characteristic, let value):
             let owner = home.accessories.lazy.compactMap { accessory -> (AccessoryModel, ServiceModel)? in
                 accessory.services.first { $0.characteristics.contains { $0.id == characteristic.id } }.map { (accessory, $0) }
             }.first
-            event = .characteristic(AutomationCharacteristic(characteristic: characteristic, service: owner?.1, accessory: owner?.0), value: value)
+            return .characteristic(AutomationCharacteristic(characteristic: characteristic, service: owner?.1, accessory: owner?.0), value: value)
         }
+    }
+
+    static func describe(_ spec: AutomationSpec, home: AutomationHomeModel) -> [String: Any] {
+        let event = self.event(for: spec.trigger, home: home)
         return [
             "name": spec.name, "home": home.name, "enabled": spec.enabled,
             "trigger": triggerSummary(.event(events: [event], endEvents: [], conditions: nil, weekdays: spec.weekdays, once: false)),
@@ -400,8 +475,9 @@ enum AutomationAccess {
         return nil
     }
 
-    /// `update_automation`: rename, turn-off time, days, condition, scenes added and
-    /// removed. Fields not given are left alone; triggers are never changed.
+    /// `update_automation`: rename, trigger, turn-off time, days, condition, scenes added
+    /// and removed. Fields not given are left alone. With `recreate`, a replacement is
+    /// built with the result and the original is deleted once the replacement exists.
     static func update(_ arguments: [String: Any], in homes: [AutomationHomeModel], dryRun: Bool) async throws -> [String: Any] {
         let plan = try planUpdate(arguments, in: homes)
         var result = plan.result
@@ -409,7 +485,12 @@ enum AutomationAccess {
         guard !dryRun else { return result }
         for step in plan.steps { try await step() }
         result["success"] = true
-        if let now = plan.home.automations.first(where: { $0.id == plan.id }) {
+        if let replaced = plan.replacement.id {
+            result["previousId"] = plan.id
+            result["id"] = replaced
+        }
+        if let now = plan.home.automations.first(where: { $0.id == plan.replacement.id ?? plan.id }) {
+            result["enabled"] = now.isEnabled
             result["trigger"] = triggerSummary(now.kind)
             result["scenes"] = now.scenes.map { $0.kind == .triggerOwned ? "(its own actions)" : $0.name }
         }
@@ -421,11 +502,33 @@ enum AutomationAccess {
         try planUpdate(arguments, in: homes).result["changes"] as? [String] ?? []
     }
 
+    /// The id of the automation that replaced the original, once a recreate has run.
+    private final class Replacement {
+        var id: String?
+    }
+
     private struct UpdatePlan {
         let home: AutomationHomeModel
         let id: String
         let result: [String: Any]
         let steps: [@MainActor () async throws -> Void]
+        let replacement: Replacement
+    }
+
+    /// An existing event as something `createAutomation` can build, when it is one.
+    private static func spec(for event: AutomationEvent) -> AutomationTriggerSpec? {
+        switch event {
+        case .characteristic(let watched, let value?): return .characteristic(watched.characteristic, value: value)
+        case .time(let hour, let minute): return .time(hour: hour, minute: minute)
+        case .sun(let sun, let offset): return .sun(sun, offsetMinutes: offset)
+        default: return nil
+        }
+    }
+
+    private static func boolean(_ key: String, in arguments: [String: Any]) throws -> Bool {
+        guard let raw = arguments[key], !(raw is NSNull) else { return false }
+        guard let number = raw as? NSNumber, MCPJSON.isBoolean(number) else { throw AutomationError.invalid(field: key, reason: "expected true or false") }
+        return number.boolValue
     }
 
     private static func planUpdate(_ arguments: [String: Any], in homes: [AutomationHomeModel]) throws -> UpdatePlan {
@@ -433,8 +536,17 @@ enum AutomationAccess {
         let automation = resolved.automation, home = resolved.home
         let newName = try string("new_name", in: arguments)
         let seconds = try endSeconds(arguments).map { $0 > 0 ? $0 : nil }
-        let days: [Int]? = arguments["days"] == nil || arguments["days"] is NSNull ? nil : try weekdays(arguments)
-        let condition = try self.condition(arguments)
+        let recreate = try boolean("recreate", in: arguments)
+        var newTrigger: AutomationTriggerSpec?
+        var days: [Int]? = arguments["days"] == nil || arguments["days"] is NSNull ? nil : try weekdays(arguments)
+        if let raw = arguments["trigger"], !(raw is NSNull) {
+            guard let triggerArguments = raw as? [String: Any] else {
+                throw AutomationError.invalid(field: "trigger", reason: "expected an object with 'type'")
+            }
+            newTrigger = try trigger(triggerArguments, home: home)
+            if days == nil, triggerArguments["days"] != nil, !(triggerArguments["days"] is NSNull) { days = try weekdays(triggerArguments) }
+        }
+        let condition = try self.condition(arguments, home: home)
         func list(_ key: String) throws -> [String] {
             guard let raw = arguments[key], !(raw is NSNull) else { return [] }
             guard let list = raw as? [String] else { throw AutomationError.invalid(field: key, reason: "expected a list of scene ids or names") }
@@ -444,16 +556,18 @@ enum AutomationAccess {
             .filter { scene in !automation.scenes.contains { $0.id == scene.id } }
         let removing = try scenes(try list("remove_scenes"), among: automation.scenes.filter { $0.kind != .triggerOwned })
 
-        var oldDays: [Int] = [], oldConditions: String?
+        var oldDays: [Int] = [], oldConditions: String?, oldEvents: [AutomationEvent] = [], oldEndEvents: [AutomationEvent] = []
         let isEvent: Bool
-        if case .event(_, _, let conditions, let weekdays, _) = automation.kind {
+        if case .event(let events, let endEvents, let conditions, let weekdays, _) = automation.kind {
             (oldDays, oldConditions, isEvent) = (weekdays.count == 7 ? [] : weekdays, conditions, true)
+            (oldEvents, oldEndEvents) = (events, endEvents)
         } else {
             isEvent = false
         }
-        if !isEvent {
-            for (field, given) in [("end_after_seconds", seconds != nil), ("days", days != nil), ("condition", condition != .absent)] where given {
-                throw AutomationError.invalid(field: field, reason: "only event automations have this; '\(automation.name)' is a timer")
+        if !isEvent, !recreate {
+            let fields = [("trigger", newTrigger != nil), ("end_after_seconds", seconds != nil), ("days", days != nil), ("condition", condition != .absent)]
+            for (field, given) in fields where given {
+                throw AutomationError.invalid(field: field, reason: "only event automations can have this changed in place; '\(automation.name)' is a timer. Give a 'trigger' with recreate: true to replace it")
             }
         }
         if let newName, newName != automation.name,
@@ -471,6 +585,13 @@ enum AutomationAccess {
                 changes.append("rename '\(oldName)' -> '\(newName)'")
                 steps.append { try await home.rename(automation, to: newName) }
             }
+        }
+        if let newTrigger {
+            let old = triggerSummary(.event(events: oldEvents, endEvents: [], conditions: nil, weekdays: [], once: false))
+            let new = triggerSummary(.event(events: [event(for: newTrigger, home: home)], endEvents: [], conditions: nil, weekdays: [], once: false))
+            result["previousTrigger"] = isEvent ? old : triggerSummary(automation.kind)
+            changes.append("trigger '\(isEvent ? old : triggerSummary(automation.kind))' -> '\(new)'")
+            steps.append { try await home.setTrigger(newTrigger, for: automation) }
         }
         if let seconds {
             result["previousEndAfterSeconds"] = oldSeconds.map { $0 as Any } ?? NSNull()
@@ -511,14 +632,103 @@ enum AutomationAccess {
             changes.append("remove scenes: \(removing.map(\.name).joined(separator: ", "))")
             for scene in removing { steps.append { try await home.removeScene(scene, from: automation) } }
         }
-        let asked = newName != nil || seconds != nil || days != nil || condition != .absent
-            || arguments["add_scenes"] != nil || arguments["remove_scenes"] != nil
+        let asked = newName != nil || newTrigger != nil || seconds != nil || days != nil || condition != .absent
+            || arguments["add_scenes"] != nil || arguments["remove_scenes"] != nil || recreate
         guard asked else {
-            throw AutomationError.invalid(field: "new_name", reason: "nothing to change: give new_name, end_after_seconds, days, condition, add_scenes or remove_scenes")
+            throw AutomationError.invalid(field: "new_name", reason: "nothing to change: give new_name, trigger, end_after_seconds, days, condition, add_scenes, remove_scenes or recreate")
         }
+        let replacement = Replacement()
+        if recreate {
+            // Everything the replacement needs, worked out before anything is touched.
+            let trigger: AutomationTriggerSpec
+            if let newTrigger {
+                trigger = newTrigger
+            } else if oldEvents.count == 1, let same = spec(for: oldEvents[0]) {
+                trigger = same
+            } else {
+                throw AutomationError.invalid(field: "trigger", reason: "the existing trigger of '\(oldName)' cannot be copied (\(triggerSummary(automation.kind))); give 'trigger'")
+            }
+            var keptCondition: AutomationCondition?
+            switch condition {
+            case .set(let wanted): keptCondition = wanted
+            case .remove: break
+            case .absent:
+                if let oldConditions {
+                    throw AutomationError.invalid(field: "condition", reason: "HomeKit only hands back the existing conditions as text (\(oldConditions)), so they cannot be copied; give 'condition', or \"none\" to drop them")
+                }
+            }
+            for end in oldEndEvents {
+                if case .duration = end { continue }
+                throw AutomationError.invalid(field: "recreate", reason: "'\(oldName)' ends on something other than a time (\(describe(end).text)), which cannot be copied")
+            }
+            let endAfter: Double? = seconds ?? oldSeconds
+            let weekdays = days.map { $0.count == 7 ? [] : $0 } ?? oldDays
+            let named = automation.scenes.filter { scene in scene.kind != .triggerOwned && !removing.contains { $0.id == scene.id } } + adding
+            var copies: [(name: String, writes: [SceneWrite])] = []
+            let finalName = newName ?? oldName
+            for owned in automation.scenes where owned.kind == .triggerOwned && !owned.actions.isEmpty {
+                var writes: [SceneWrite] = []
+                for action in owned.actions {
+                    guard case .write(let write) = action.content, write.targetValue != nil else {
+                        throw AutomationError.invalid(field: "recreate", reason: "'\(oldName)' has an action of its own that is not a device value, so it cannot be copied into a scene")
+                    }
+                    writes.append(write)
+                }
+                var sceneName = finalName, suffix = 1
+                while home.scenes.contains(where: { same($0.name, sceneName) }) || copies.contains(where: { same($0.name, sceneName) }) {
+                    suffix += 1
+                    sceneName = suffix == 2 ? "\(finalName) Actions" : "\(finalName) Actions \(suffix - 1)"
+                }
+                copies.append((sceneName, writes))
+            }
+            guard !named.isEmpty || !copies.isEmpty else {
+                throw AutomationError.invalid(field: "recreate", reason: "'\(oldName)' would run nothing: HomeKit reports no scenes or actions for it; give 'add_scenes'")
+            }
+            for copy in copies {
+                changes.append("copy its own \(copy.writes.count) action\(copy.writes.count == 1 ? "" : "s") into new scene '\(copy.name)'")
+            }
+            if !copies.isEmpty { result["createdScenes"] = copies.map(\.name) }
+            changes.append("recreate: build a replacement, delete the original, then name and enable the replacement")
+            let wasEnabled = automation.isEnabled
+            steps = [{
+                var made: [SceneModel] = []
+                var built: AutomationModel?
+                func undo() async {
+                    if let built { try? await home.deleteAutomation(built) }
+                    for scene in made { try? await home.deleteScene(scene) }
+                }
+                do {
+                    var run = named
+                    for copy in copies {
+                        let scene = try await home.createScene(named: copy.name)
+                        made.append(scene)
+                        for write in copy.writes {
+                            try await home.addWrite(of: write.targetValue as Any, to: write.characteristic, in: scene)
+                        }
+                        run.append(home.scenes.first { $0.id == scene.id } ?? scene)
+                    }
+                    built = try await home.createAutomation(AutomationSpec(
+                        name: "\(finalName) (replacement)", trigger: trigger, weekdays: weekdays, scenes: run, enabled: false,
+                        condition: keptCondition, endAfterSeconds: endAfter))
+                    try await home.deleteAutomation(automation)
+                } catch {
+                    await undo()
+                    throw error
+                }
+                guard let built else { return }
+                replacement.id = built.id
+                do {
+                    try await home.rename(built, to: finalName)
+                    if wasEnabled { try await home.setEnabled(true, for: built) }
+                } catch {
+                    throw AutomationError.recreatedPartly(name: "\(finalName) (replacement)", id: built.id, reason: error.localizedDescription)
+                }
+            }]
+        }
+        result["recreate"] = recreate
         result["changes"] = changes
         result["changed"] = !changes.isEmpty
-        return UpdatePlan(home: home, id: automation.id, result: result, steps: steps)
+        return UpdatePlan(home: home, id: automation.id, result: result, steps: steps, replacement: replacement)
     }
 
     static func delete(_ resolved: ResolvedAutomation) async throws -> [String: Any] {

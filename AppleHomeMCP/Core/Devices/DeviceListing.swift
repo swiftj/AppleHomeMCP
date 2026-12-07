@@ -76,7 +76,8 @@ enum DeviceListing {
 
     /// The accessory's device type, or `unknown` when it has no standard service.
     static func type(of accessory: AccessoryModel) -> String {
-        let types = Set(accessory.services.map { HAPCatalogue.deviceType(forServiceUUID: $0.typeUUID) })
+        var types = Set(accessory.services.map { HAPCatalogue.deviceType(forServiceUUID: $0.typeUUID) })
+        if accessory.hasCamera { types.insert("camera") }
         return typePrecedence.first(where: types.contains) ?? HAPCatalogue.unknownDeviceType
     }
 
@@ -130,6 +131,7 @@ enum DeviceListing {
             }
         ]
         if let battery = battery(of: accessory) { result["battery"] = battery }
+        if accessory.hasCamera { result["camera"] = true }
         return result
     }
 
@@ -175,7 +177,7 @@ enum DeviceListing {
                 if let reachable = filter.reachable, accessory.isReachable != reachable { continue }
                 if let low = filter.lowBattery, (battery(of: accessory)?["low"] as? Bool ?? false) != low { continue }
                 if let wantedType {
-                    let matches = type(of: accessory) == wantedType || accessory.services.contains {
+                    let matches = type(of: accessory) == wantedType || (wantedType == "camera" && accessory.hasCamera) || accessory.services.contains {
                         HAPCatalogue.deviceType(forServiceUUID: $0.typeUUID) == wantedType
                             || HAPUUID.normalize($0.typeUUID).uppercased() == wantedService
                     }

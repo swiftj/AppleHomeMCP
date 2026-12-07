@@ -34,6 +34,7 @@ struct HKAccessory: AccessoryModel {
     var firmwareVersion: String? { accessory.firmwareVersion }
     var isBridged: Bool { accessory.isBridged }
     var services: [ServiceModel] { accessory.services.map(HKService.init) }
+    var hasCamera: Bool { !(accessory.cameraProfiles ?? []).isEmpty }
 }
 
 struct HKService: ServiceModel {

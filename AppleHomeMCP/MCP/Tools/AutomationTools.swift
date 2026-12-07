@@ -18,8 +18,12 @@ enum AutomationTools {
         "type": "object",
         "description": "What starts the automation",
         "properties": [
-            "type": ["type": "string", "enum": ["time", "sunrise", "sunset", "characteristic"],
-                     "description": "time (a time of day), sunrise, sunset, or characteristic (a device value)"],
+            "type": ["type": "string", "enum": ["time", "sunrise", "sunset", "characteristic", "presence"],
+                     "description": "time (a time of day), sunrise, sunset, characteristic (a device value) or presence (people arriving or leaving)"],
+            "event": ["type": "string", "enum": PresenceEventKind.allCases.map(\.rawValue),
+                      "description": "For presence: arrives or leaves (each time someone does), first_arrives (the first person home) or last_leaves (the last person out)"],
+            "who": ["type": "string", "enum": PresenceWho.allCases.map(\.rawValue),
+                    "description": "For presence: anyone (everyone in the home, the default) or me (the user this Mac is signed in as)"],
             "time": ["type": "string", "description": "For time: 24-hour HH:MM in the home's time zone"],
             "offset_minutes": ["type": "integer", "description": "For sunrise and sunset: minutes after (positive) or before (negative), up to 720 either way"],
             "days": ["type": "array", "items": ["type": "string"], "description": "Days it may run on: mon, tue, wed, thu, fri, sat, sun. Omit for every day"],
@@ -33,8 +37,10 @@ enum AutomationTools {
         "required": ["type"]
     ]
 
+    private static let conditionText = "\"night\" (sunset to sunrise), \"day\" (sunrise to sunset), or an object with a time window and/or device values that must hold when it starts. Time window: 'after' and/or 'before', each sunrise, sunset or 24-hour HH:MM (a window whose start is later than its end, such as 22:00 to 06:00, runs past midnight), or 'time': night or day. Device values: 'devices', a list of {id or name (with room), service, characteristic, comparison, value}; comparison is equals (the default), not_equals, less_than, less_or_equal, greater_than or greater_or_equal. Everything given must be true."
+
     private static let conditionSchema: [String: Any] = [
-        "description": "When it may run: \"night\" (sunset to sunrise), \"day\" (sunrise to sunset), or an object with 'after' and/or 'before', each sunrise, sunset or 24-hour HH:MM. A window whose start is later than its end, such as 22:00 to 06:00, runs past midnight."
+        "description": "When it may run: \(conditionText)"
     ]
 
     private static let endAfterSchema: [String: Any] = [
@@ -93,7 +99,7 @@ enum AutomationTools {
 
     static let createAutomation = MCPTool(
         name: "create_automation",
-        description: "Create an automation that runs one or more existing scenes at a time of day, at sunrise or sunset (with an offset), or when a device value changes to a given value. Everything is validated before anything is created. With dry_run, returns what would be created. Optional: a 'condition' limiting when it runs (night, day, or a time window) and 'end_after_seconds' to undo its actions after a time. Automations triggered by people arriving or leaving cannot be created here.",
+        description: "Create an automation that runs one or more existing scenes at a time of day, at sunrise or sunset (with an offset), when a device value changes to a given value, or when people arrive or leave. Everything is validated before anything is created. With dry_run, returns what would be created. Optional: a 'condition' limiting when it runs (night, day, a time window, device values) and 'end_after_seconds' to undo its actions after a time. Presence automations need location access for the home.",
         inputSchema: [
             "type": "object",
             "properties": [
@@ -123,14 +129,16 @@ enum AutomationTools {
 
     static let updateAutomation = MCPTool(
         name: "update_automation",
-        description: "Change an existing automation without recreating it: rename it, set or remove the time after which its actions are undone (the Home app's \"Turn off after\"), change the days it runs, set or remove its time condition, and add or remove scenes. Fields not given are left alone, and the trigger is never changed. Setting a condition replaces every condition the automation had. With dry_run, returns what would change.",
+        description: "Change an existing automation: rename it, replace what starts it ('trigger'), set or remove the time after which its actions are undone (the Home app's \"Turn off after\"), change the days it runs, set or remove its condition, and add or remove scenes. Fields not given are left alone. Setting a condition replaces every condition the automation had. Changes are made in place; when HomeKit refuses one (it can for automations made in the Home app), or to turn a timer into another kind, give recreate: true: a replacement is built first, switched off, then the original is deleted and the replacement takes its name and enabled state. Recreating copies the automation's own actions into a new scene, gets a new id, and needs 'condition' given again if it had one. With dry_run, returns what would change.",
         inputSchema: [
             "type": "object",
             "properties": automationProperties.merging([
                 "new_name": ["type": "string", "description": "A new name for the automation"],
+                "trigger": triggerSchema.merging(["description": "What should start the automation from now on, replacing every event that starts it today"]) { _, new in new },
+                "recreate": ["type": "boolean", "description": "Build a replacement and delete the original instead of changing it in place"],
                 "end_after_seconds": ["type": "number", "description": "Undo the automation's actions this many seconds after it starts (180 for 3 minutes); 0 to remove"],
                 "days": ["type": "array", "items": ["type": "string"], "description": "Days it may run on: mon, tue, wed, thu, fri, sat, sun. An empty list means every day"],
-                "condition": ["description": "\"night\", \"day\", an object with 'after' and/or 'before' (sunrise, sunset or HH:MM), or \"none\" to remove every condition"],
+                "condition": ["description": "\"none\" to remove every condition, or: \(conditionText)"],
                 "add_scenes": ["type": "array", "items": ["type": "string"], "description": "Scenes to also run, by id or name"],
                 "remove_scenes": ["type": "array", "items": ["type": "string"], "description": "Scenes to stop running, by id or name"],
                 "dry_run": ["type": "boolean", "description": "Validate and return what would change without changing anything"]

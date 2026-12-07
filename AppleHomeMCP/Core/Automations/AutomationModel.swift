@@ -60,11 +60,75 @@ protocol AutomationModel {
     var scenes: [SceneModel] { get }
 }
 
-/// What starts a new automation: the three shapes the tools create.
+/// `HMPresenceEventType`: which arrivals or departures start an automation.
+enum PresenceEventKind: String, CaseIterable {
+    case arrives, leaves
+    case firstArrives = "first_arrives"
+    case lastLeaves = "last_leaves"
+}
+
+/// `HMPresenceEventUserType`: whose presence counts.
+enum PresenceWho: String, CaseIterable {
+    case anyone, me
+
+    var text: String { self == .me ? "this user" : "anyone in the home" }
+}
+
+extension PresenceEventKind {
+    func text(_ who: PresenceWho) -> String {
+        switch self {
+        case .arrives: return "\(who.text) arrives home"
+        case .leaves: return "\(who.text) leaves home"
+        case .firstArrives: return "the first person arrives home (\(who.text))"
+        case .lastLeaves: return "the last person leaves home (\(who.text))"
+        }
+    }
+}
+
+/// What starts a new automation: the shapes the tools create.
 enum AutomationTriggerSpec {
     case time(hour: Int, minute: Int)
     case sun(SunEvent, offsetMinutes: Int)
     case characteristic(CharacteristicModel, value: Any)
+    case presence(PresenceEventKind, who: PresenceWho)
+}
+
+/// How a device value is compared in a condition.
+enum ValueComparison: String, CaseIterable {
+    case equals, notEquals = "not_equals"
+    case lessThan = "less_than", lessOrEqual = "less_or_equal"
+    case greaterThan = "greater_than", greaterOrEqual = "greater_or_equal"
+
+    var isOrdered: Bool { self != .equals && self != .notEquals }
+
+    var symbol: String {
+        switch self {
+        case .equals: return "is"
+        case .notEquals: return "is not"
+        case .lessThan: return "is below"
+        case .lessOrEqual: return "is at most"
+        case .greaterThan: return "is above"
+        case .greaterOrEqual: return "is at least"
+        }
+    }
+
+    init?(argument: String) {
+        let aliases: [String: ValueComparison] = ["==": .equals, "=": .equals, "!=": .notEquals, "<": .lessThan, "<=": .lessOrEqual,
+                                                  ">": .greaterThan, ">=": .greaterOrEqual]
+        let key = argument.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard let found = aliases[key] ?? ValueComparison(rawValue: key) else { return nil }
+        self = found
+    }
+}
+
+/// A condition on a device's value at the moment the automation would start:
+/// `HMEventTrigger.predicateForEvaluatingTrigger(_:relatedBy:toValue:)`.
+struct AutomationValueCondition {
+    let characteristic: CharacteristicModel
+    let comparison: ValueComparison
+    let value: Any
+    /// "Front Door LockCurrentState is secured", worked out when the condition was parsed.
+    let text: String
 }
 
 /// One end of a time-of-day condition.
@@ -96,6 +160,20 @@ enum AutomationTimePoint: Equatable {
 struct AutomationCondition: Equatable {
     let after: AutomationTimePoint?
     let before: AutomationTimePoint?
+    /// Device values that must also hold. All of them, and the time window, must be true.
+    let values: [AutomationValueCondition]
+
+    init(after: AutomationTimePoint? = nil, before: AutomationTimePoint? = nil, values: [AutomationValueCondition] = []) {
+        self.after = after
+        self.before = before
+        self.values = values
+    }
+
+    static func == (lhs: AutomationCondition, rhs: AutomationCondition) -> Bool {
+        lhs.after == rhs.after && lhs.before == rhs.before && lhs.values.map(\.text) == rhs.values.map(\.text)
+    }
+
+    var hasTime: Bool { after != nil || before != nil }
 
     static let night = AutomationCondition(after: .sun(.sunset), before: .sun(.sunrise))
     static let day = AutomationCondition(after: .sun(.sunrise), before: .sun(.sunset))
@@ -106,12 +184,15 @@ struct AutomationCondition: Equatable {
     }
 
     var text: String {
+        var parts: [String] = []
         switch (after, before) {
-        case (let after?, let before?): return "only between \(after.text) and \(before.text)"
-        case (let after?, nil): return "only after \(after.text)"
-        case (nil, let before?): return "only before \(before.text)"
-        case (nil, nil): return "always"
+        case (let after?, let before?): parts.append("between \(after.text) and \(before.text)")
+        case (let after?, nil): parts.append("after \(after.text)")
+        case (nil, let before?): parts.append("before \(before.text)")
+        case (nil, nil): break
         }
+        if !values.isEmpty { parts.append("when " + values.map(\.text).joined(separator: " and ")) }
+        return parts.isEmpty ? "always" : "only " + parts.joined(separator: ", ")
     }
 }
 
@@ -146,6 +227,8 @@ protocol AutomationHomeModel: SceneHomeModel {
     func setWeekdays(_ weekdays: [Int], for automation: AutomationModel) async throws
     /// `HMEventTrigger.updatePredicate(_:)`: replaces every condition, or removes them when nil.
     func setCondition(_ condition: AutomationCondition?, for automation: AutomationModel) async throws
+    /// `HMEventTrigger.updateEvents(_:)`: replaces every event that starts the automation.
+    func setTrigger(_ trigger: AutomationTriggerSpec, for automation: AutomationModel) async throws
     /// `HMTrigger.addActionSet(_:)` and `removeActionSet(_:)`.
     func addScene(_ scene: SceneModel, to automation: AutomationModel) async throws
     func removeScene(_ scene: SceneModel, from automation: AutomationModel) async throws
@@ -167,6 +250,8 @@ enum AutomationError: Error, LocalizedError {
     case invalid(field: String, reason: String, fields: [String: Any] = [:])
     case nameTaken(name: String)
     case sceneNotFound(query: String, available: [String])
+    /// The original is gone and its replacement exists, but was not renamed or enabled.
+    case recreatedPartly(name: String, id: String, reason: String)
 
     var message: String {
         switch self {
@@ -178,6 +263,8 @@ enum AutomationError: Error, LocalizedError {
         case .invalid(let field, let reason, _): return "Invalid '\(field)': \(reason)"
         case .nameTaken(let name): return "An automation named '\(name)' already exists in this home"
         case .sceneNotFound(let query, _): return "Scene not found: \(query)"
+        case .recreatedPartly(let name, _, let reason):
+            return "The original was replaced by '\(name)', but naming or enabling the replacement failed: \(reason). Rename and enable it with update_automation and set_automation_enabled"
         }
     }
 
@@ -188,6 +275,7 @@ enum AutomationError: Error, LocalizedError {
         case .homeNotFound(_, let available), .homeRequired(let available): return ["homes": available]
         case .invalid(let field, _, let fields): return fields.merging(["field": field]) { _, new in new }
         case .sceneNotFound(_, let available): return ["scenes": available]
+        case .recreatedPartly(_, let id, _): return ["id": id]
         case .missingAutomation, .nameTaken: return [:]
         }
     }

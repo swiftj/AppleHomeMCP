@@ -120,6 +120,15 @@ extension HKHome: AutomationHomeModel {
                 throw AutomationAdapterError(message: "The value \(value) cannot be used as a trigger value")
             }
             return HMCharacteristicEvent<NSCopying>(characteristic: hmCharacteristic, triggerValue: copyable)
+        case .presence(let kind, let who):
+            let type: HMPresenceEventType
+            switch kind {
+            case .arrives: type = .everyEntry
+            case .leaves: type = .everyExit
+            case .firstArrives: type = .firstEntry
+            case .lastLeaves: type = .lastExit
+            }
+            return HMPresenceEvent(presenceEventType: type, presenceUserType: who == .me ? .currentUser : .homeUsers)
         }
     }
 
@@ -139,7 +148,7 @@ extension HKHome: AutomationHomeModel {
         let recurrences = spec.weekdays.isEmpty ? nil : spec.weekdays.map { DateComponents(weekday: $0) }
         let trigger = HMEventTrigger(name: spec.name, events: [try hmEvent(spec.trigger)],
                                      end: spec.endAfterSeconds.map { [HMDurationEvent(duration: $0)] },
-                                     recurrences: recurrences, predicate: spec.condition.map(Self.predicate))
+                                     recurrences: recurrences, predicate: try spec.condition.map(Self.predicate))
         try await home.addTrigger(trigger)
         do {
             for set in sets { try await trigger.addActionSet(set) }
@@ -182,7 +191,32 @@ extension HKHome: AutomationHomeModel {
     /// when the window runs past midnight. On 7 December 2026 `updatePredicate` on an
     /// automation made in the Home app was refused (Request not handled) with both the
     /// compound and the "between" form; see ROADMAP.md.
-    static func predicate(_ condition: AutomationCondition) -> NSPredicate {
+    static func predicate(_ condition: AutomationCondition) throws -> NSPredicate {
+        var parts: [NSPredicate] = []
+        if let time = timePredicate(condition) { parts.append(time) }
+        for check in condition.values {
+            guard let characteristic = (check.characteristic as? HKCharacteristic)?.characteristic else {
+                throw AutomationAdapterError(message: "The characteristic in the condition is not one HomeKit handed out")
+            }
+            let relation: NSComparisonPredicate.Operator
+            switch check.comparison {
+            case .equals: relation = .equalTo
+            case .notEquals: relation = .notEqualTo
+            case .lessThan: relation = .lessThan
+            case .lessOrEqual: relation = .lessThanOrEqualTo
+            case .greaterThan: relation = .greaterThan
+            case .greaterOrEqual: relation = .greaterThanOrEqualTo
+            }
+            parts.append(HMEventTrigger.predicateForEvaluatingTrigger(characteristic, relatedBy: relation, toValue: check.value))
+        }
+        switch parts.count {
+        case 0: return NSPredicate(value: true)
+        case 1: return parts[0]
+        default: return NSCompoundPredicate(andPredicateWithSubpredicates: parts)
+        }
+    }
+
+    private static func timePredicate(_ condition: AutomationCondition) -> NSPredicate? {
         switch (condition.after, condition.before) {
         case (.sun(let start)?, .sun(let end)?):
             return HMEventTrigger.predicate(forEvaluatingTriggerOccurringBetweenSignificantEvent: sunEvent(start), secondSignificantEvent: sunEvent(end))
@@ -196,7 +230,7 @@ extension HKHome: AutomationHomeModel {
                                            : NSCompoundPredicate(andPredicateWithSubpredicates: parts)
         case (let start?, nil): return after(start)
         case (nil, let end?): return before(end)
-        case (nil, nil): return NSPredicate(value: true)
+        case (nil, nil): return nil
         }
     }
 
@@ -234,7 +268,12 @@ extension HKHome: AutomationHomeModel {
 
     @MainActor
     func setCondition(_ condition: AutomationCondition?, for automation: AutomationModel) async throws {
-        try await eventTrigger(automation).updatePredicate(condition.map(Self.predicate))
+        try await eventTrigger(automation).updatePredicate(try condition.map(Self.predicate))
+    }
+
+    @MainActor
+    func setTrigger(_ trigger: AutomationTriggerSpec, for automation: AutomationModel) async throws {
+        try await eventTrigger(automation).updateEvents([try hmEvent(trigger)])
     }
 
     @MainActor

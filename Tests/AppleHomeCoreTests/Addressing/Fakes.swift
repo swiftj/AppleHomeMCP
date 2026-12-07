@@ -55,6 +55,7 @@ final class FakeAccessory: AccessoryModel {
     var firmwareVersion: String?
     var isBridged: Bool
     var services: [ServiceModel]
+    var hasCamera = false
 
     init(_ name: String, id: String = UUID().uuidString, room: FakeRoom? = nil,
          isReachable: Bool = true, manufacturer: String? = "Acme", model: String? = "A1",
