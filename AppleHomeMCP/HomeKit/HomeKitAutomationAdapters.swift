@@ -177,10 +177,19 @@ extension HKHome: AutomationHomeModel {
         }
     }
 
-    /// A window that runs past midnight is "after its start or before its end"; any
-    /// other window is "after its start and before its end".
+    /// Two sun events or two clock times use HomeKit's own "between" predicates. A sun
+    /// event paired with a clock time has no "between" form, so it is a compound: "or"
+    /// when the window runs past midnight. On 7 December 2026 `updatePredicate` on an
+    /// automation made in the Home app was refused (Request not handled) with both the
+    /// compound and the "between" form; see ROADMAP.md.
     static func predicate(_ condition: AutomationCondition) -> NSPredicate {
         switch (condition.after, condition.before) {
+        case (.sun(let start)?, .sun(let end)?):
+            return HMEventTrigger.predicate(forEvaluatingTriggerOccurringBetweenSignificantEvent: sunEvent(start), secondSignificantEvent: sunEvent(end))
+        case (.time(let startHour, let startMinute)?, .time(let endHour, let endMinute)?):
+            return HMEventTrigger.predicateForEvaluatingTriggerOccurringBetweenDate(
+                with: DateComponents(hour: startHour, minute: startMinute),
+                secondDateWith: DateComponents(hour: endHour, minute: endMinute))
         case (let start?, let end?):
             let parts = [after(start), before(end)]
             return condition.wrapsMidnight ? NSCompoundPredicate(orPredicateWithSubpredicates: parts)
